@@ -3,3 +3,10 @@
 \.\#*
 \.*un~
 \.DS_Store
+\.agents/*
+\.codex/*
+\.claude/*
+\.tmp/
+\.agents/
+\.trees/
+\.serena/

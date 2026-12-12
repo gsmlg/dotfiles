@@ -33,11 +33,10 @@ bind failure is recorded as state `failed' without aborting Emacs."
   :type '(integer 1 65535)
   :group 'gsmlg-agent)
 
-(defcustom gsmlg-agent-autostart t
+(defcustom gsmlg-agent-autostart nil
   "Whether to start Agent Editor MCP with the interactive Emacs server.
-Autostart follows the server lifecycle by default and is always disabled in
-batch mode.  Set this option to nil to opt out; a truthy
-`EMACS_AGENT_AUTOSTART' still enables autostart explicitly."
+Autostart follows the server lifecycle when explicitly enabled and is always
+disabled in batch mode.  A truthy `EMACS_AGENT_AUTOSTART' also enables it."
   :type 'boolean
   :group 'gsmlg-agent)
 

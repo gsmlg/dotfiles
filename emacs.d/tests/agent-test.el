@@ -240,8 +240,8 @@
       (run-hooks 'after-init-hook)
       (should-not started))))
 
-(ert-deftest gsmlg-agent-server-start-starts-editor-by-default ()
-  "Starting the Emacs server starts Agent Editor by default."
+(ert-deftest gsmlg-agent-server-start-does-not-start-editor-by-default ()
+  "Starting the Emacs server does not start Agent Editor by default."
   (gsmlg-agent-test--with-emacs-server "agent-lifecycle-test"
     (let (started)
       (setenv "EMACS_AGENT_AUTOSTART" nil)
@@ -253,7 +253,7 @@
                    (setq started t)
                    'agent-server)))
         (server-start nil t)
-        (should started)))))
+        (should-not started)))))
 
 (ert-deftest gsmlg-agent-server-start-honors-explicit-opt-out ()
   "Starting the Emacs server honors explicit Agent Editor opt-out."

@@ -11,6 +11,12 @@
 (require 'url-http)
 (require 'url-util)
 
+(defvar url-http-end-of-headers
+  "Marker or position separating HTTP headers from the response body.")
+
+(defvar url-http-response-status
+  "Numeric HTTP response status for the current URL retrieval.")
+
 (defgroup org-note nil
   "Org Note integration."
   :group 'applications)

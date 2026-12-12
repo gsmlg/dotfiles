@@ -19,11 +19,11 @@
   :type 'string
   :group 'gsmlg-server)
 
-(defcustom gsmlg-server-autostart t
+(defcustom gsmlg-server-autostart nil
   "Whether a normal interactive non-daemon session should start the server.
 
 Daemon sessions already own a server.  Batch and testing sessions ignore this
-option."
+option.  Use `gsmlg-server-start' for explicit startup when this is nil."
   :type 'boolean
   :group 'gsmlg-server)
 

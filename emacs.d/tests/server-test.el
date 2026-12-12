@@ -12,6 +12,10 @@
   "The formal interactive server name is fixed to main."
   (should (equal gsmlg-server-name "main")))
 
+(ert-deftest gsmlg-server-autostart-is-opt-in ()
+  "Normal interactive sessions do not start a server by default."
+  (should-not gsmlg-server-autostart))
+
 (ert-deftest gsmlg-server-testing-detects-harness ()
   "Isolated test harnesses must not join the user singleton."
   (let ((process-environment (copy-sequence process-environment)))

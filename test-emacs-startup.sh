@@ -329,6 +329,7 @@ daemon_name="gsmlg-xdg-test-$$"
 # Match Emacs/emacsclient default: $XDG_RUNTIME_DIR/emacs/<name>
 daemon_socket="$xdg_runtime_dir/emacs/$daemon_name"
 daemon_log="$test_root/daemon.log"
+daemon_test_environment=("${test_environment[@]}" "EMACS_AGENT_AUTOSTART=1")
 daemon_assertions="
 (progn
   (unless (and (featurep 'early-init) (featurep 'init))
@@ -338,12 +339,12 @@ daemon_assertions="
     (error \"Named daemon loaded unexpected init file: %S\" user-init-file))
   (unless (and (fboundp 'emacs-agent-editor-running-p)
                (emacs-agent-editor-running-p))
-    (error \"Named daemon did not start Agent Editor MCP with its server\"))
+    (error \"Named daemon did not start Agent Editor MCP with explicit opt-in\"))
   t)"
 
 printf '==> Verifying natural XDG discovery in a named daemon\n'
 daemon_started=1
-if ! env "${test_environment[@]}" \
+if ! env "${daemon_test_environment[@]}" \
   "PATH=$offline_bin:$PATH" \
   "GSMLG_REAL_GIT=$real_git" \
   "GSMLG_EMACS_OFFLINE=1" \
@@ -352,11 +353,11 @@ if ! env "${test_environment[@]}" \
   exit 1
 fi
 
-env "${test_environment[@]}" \
+env "${daemon_test_environment[@]}" \
   "$emacsclient" --socket-name "$daemon_socket" \
   --eval "$daemon_assertions" >/dev/null
 daemon_pid="$(
-  env "${test_environment[@]}" \
+  env "${daemon_test_environment[@]}" \
     "$emacsclient" --socket-name "$daemon_socket" \
     --eval '(emacs-pid)' | tr -d '[:space:]'
 )"

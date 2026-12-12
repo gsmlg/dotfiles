@@ -1088,7 +1088,7 @@ WORKSPACE-ID, ITEM-ID, and DOCUMENT-ID are checked when non-nil."
         (lease (alist-get 'lease row)))
     (cond
      ((eq view 'completed)
-      (if-let ((completion (alist-get 'completion_at row)))
+      (if-let* ((completion (alist-get 'completion_at row)))
           (number-to-string completion)
         "-"))
      ((eq view 'expired_lease)
@@ -1774,18 +1774,18 @@ SUBJECT-KIND and SUBJECT-ID constrain the active filters when non-nil."
                                                (alist-get 'deadline item))))
 
       (insert "\n* Hierarchy\n** Parent\n")
-      (if-let ((parent (alist-get 'parent context)))
+      (if-let* ((parent (alist-get 'parent context)))
           (org-note--context-field "Item" (org-note--context-item-line parent))
         (insert ": No parent\n"))
       (insert "\n** Children\n")
-      (if-let ((children (alist-get 'children context)))
+      (if-let* ((children (alist-get 'children context)))
           (dolist (child children)
             (org-note--context-field
              "Item" (org-note--context-item-line child)))
         (insert ": No children\n"))
 
       (insert "\n* Dependencies and readiness blockers\n** Dependencies\n")
-      (if-let ((dependencies (alist-get 'dependencies context)))
+      (if-let* ((dependencies (alist-get 'dependencies context)))
           (dolist (dependency dependencies)
             (org-note--context-field
              (if (eq (alist-get 'satisfied dependency) t)
@@ -1794,13 +1794,13 @@ SUBJECT-KIND and SUBJECT-ID constrain the active filters when non-nil."
              (org-note--context-item-line (alist-get 'item dependency))))
         (insert ": No dependencies\n"))
       (insert "\n** Readiness blockers\n")
-      (if-let ((blockers (alist-get 'blockers operational)))
+      (if-let* ((blockers (alist-get 'blockers operational)))
           (dolist (blocker blockers)
             (org-note--context-field "Blocker" blocker))
         (insert ": No readiness blockers\n"))
 
       (insert "\n* Linked notes\n")
-      (if-let ((links (alist-get 'note_links context)))
+      (if-let* ((links (alist-get 'note_links context)))
           (dolist (link links)
             (org-note--context-field
              "Note"
@@ -1812,7 +1812,7 @@ SUBJECT-KIND and SUBJECT-ID constrain the active filters when non-nil."
         (insert ": No linked notes\n"))
 
       (insert "\n* Attempts, results, and recovery\n** Attempts\n")
-      (if-let ((attempts (alist-get 'attempts context)))
+      (if-let* ((attempts (alist-get 'attempts context)))
           (dolist (attempt attempts)
             (org-note--context-field
              "Attempt"
@@ -1850,13 +1850,13 @@ SUBJECT-KIND and SUBJECT-ID constrain the active filters when non-nil."
        "Remaining attempts" (alist-get 'remaining_attempts budget))
       (org-note--context-field "Eligible" (alist-get 'eligible recovery))
       (org-note--context-field "Candidate" (alist-get 'candidate recovery))
-      (if-let ((recovery-blockers (alist-get 'blockers recovery)))
+      (if-let* ((recovery-blockers (alist-get 'blockers recovery)))
           (dolist (blocker recovery-blockers)
             (org-note--context-field "Recovery blocker" blocker))
         (insert ": No recovery blockers\n"))
 
       (insert "\n* Lease and operational classifications\n")
-      (if-let ((lease (alist-get 'lease context)))
+      (if-let* ((lease (alist-get 'lease context)))
           (progn
             (org-note--context-field "Lease ID" (alist-get 'id lease))
             (org-note--context-field "Kind" (alist-get 'kind lease))
@@ -1864,14 +1864,14 @@ SUBJECT-KIND and SUBJECT-ID constrain the active filters when non-nil."
             (org-note--context-field "Status" (alist-get 'status lease))
             (org-note--context-field "Expires" (alist-get 'expires_at lease)))
         (insert ": No current lease\n"))
-      (if-let ((classifications (alist-get 'classifications operational)))
+      (if-let* ((classifications (alist-get 'classifications operational)))
           (dolist (classification classifications)
             (org-note--context-field "Classification" classification))
         (insert ": No operational classifications\n"))
       (org-note--context-field "Readiness" (alist-get 'readiness operational))
 
       (insert "\n* Origin\n")
-      (if-let ((origin (alist-get 'origin context)))
+      (if-let* ((origin (alist-get 'origin context)))
           (let ((kind (alist-get 'kind origin)))
             (org-note--context-field "Kind" kind)
             (org-note--context-field
@@ -1882,12 +1882,12 @@ SUBJECT-KIND and SUBJECT-ID constrain the active filters when non-nil."
         (insert ": No origin\n"))
 
       (insert "\n* History\n")
-      (if-let ((segments (alist-get 'history_segments context)))
+      (if-let* ((segments (alist-get 'history_segments context)))
           (dolist (segment segments)
             (insert "** Workspace "
                     (org-note--context-value (alist-get 'workspace_id segment))
                     "\n")
-            (if-let ((events (alist-get 'events segment)))
+            (if-let* ((events (alist-get 'events segment)))
                 (dolist (event events)
                   (org-note--context-field
                    "Event"
@@ -2231,7 +2231,7 @@ omitted.  Objects are returned as hash tables and arrays as vectors."
         (item-id (org-note--action-context-item-id context))
         candidates)
     (dolist (kind '("execution" "review"))
-      (when-let ((lease
+      (when-let* ((lease
                   (org-note-operation-find-lease workspace-id item-id kind)))
         (push (cons kind lease) candidates)))
     (nreverse candidates)))

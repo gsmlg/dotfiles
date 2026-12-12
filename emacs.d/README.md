@@ -256,9 +256,10 @@ A normal interactive GUI or terminal process can still call:
 M-x gsmlg-server-start
 ```
 
-Set `gsmlg-server-autostart` to `nil` in the local file to opt out for an
-interactive, non-daemon process. Batch mode and `GSMLG_EMACS_TESTING=1` never
-join the user singleton. Batch mode never opens a server socket.
+Normal interactive, non-daemon processes do not start the server automatically.
+Use `M-x gsmlg-server-start` or set `gsmlg-server-autostart` to `t` in the
+local file to enable startup. Batch mode and `GSMLG_EMACS_TESTING=1` never join
+the user singleton. Batch mode never opens a server socket.
 
 ### Socket location
 
@@ -420,18 +421,17 @@ are in `local.el.example`. Keybinding details live in
 - Batch mode does not autoload or start AI providers.
 ## Agent Editor MCP
 
-Agent Editor MCP starts with the formal interactive Emacs server by default
-and is always off in batch mode. No project or startup directory is required;
-run:
+Agent Editor MCP is off by default and is always off in batch mode. Enable
+`gsmlg-agent-autostart` or set `EMACS_AGENT_AUTOSTART=1` when the interactive
+server should start it. No project or startup directory is required; run:
 
 ```text
 M-x gsmlg-agent-start
 ```
 
 The listener is loopback-only. Port 9876 is the default; `EMACS_AGENT_PORT`
-overrides it. To opt out of interactive autostart, set
-`gsmlg-agent-autostart` to nil. `EMACS_AGENT_AUTOSTART=1` still enables
-autostart explicitly.
+overrides it. `M-x gsmlg-agent-start` starts it explicitly without enabling
+startup hooks.
 
 The endpoint supports MCP versions `2026-07-28`, `2025-11-25`, and
 Codex-compatible `2025-06-18`.

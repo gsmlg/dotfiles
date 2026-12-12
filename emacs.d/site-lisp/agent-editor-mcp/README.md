@@ -201,7 +201,7 @@ project isolation does not require them.
 At startup, the server atomically writes private connection metadata below:
 
 ```text
-${XDG_STATE_HOME:-~/.local/state}/emacs-agent-editor/<daemon>/connection.json
+${XDG_STATE_HOME:-~/.local/state}/emacs/agent-editor/connection.json
 ```
 
 This is also the authoritative discovery path for the dotfiles integration.

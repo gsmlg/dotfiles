@@ -9,6 +9,9 @@
 (require 'org)
 (require 'org-note-operation)
 
+(defvar ediff-control-buffer
+  "Buffer hosting the active Ediff control session.")
+
 (define-error 'org-note-response-error
   "Invalid Org Note document response" 'org-note-error)
 

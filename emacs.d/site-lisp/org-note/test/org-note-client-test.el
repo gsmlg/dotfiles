@@ -46,6 +46,11 @@
   (should (memq 'org-note-response-error
                 (get 'org-note-http-error 'error-conditions))))
 
+(ert-deftest org-note-client-http-response-variables-are-declared ()
+  "HTTP response variables are declared for lexical byte compilation."
+  (should (boundp 'url-http-end-of-headers))
+  (should (boundp 'url-http-response-status)))
+
 (ert-deftest org-note-client-url-normalizes-slashes-and-encodes-query ()
   (let ((org-note-endpoint "https://notes.example/api/"))
     (should

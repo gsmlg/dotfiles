@@ -622,8 +622,8 @@ OPERATION-ID, when non-nil, is used as the operation identifier."
   "Freeze TYPED-REQUEST into a replayable wire envelope.
 
 TYPED-REQUEST is a plist with `:method', `:route', optional `:query',
-`:endpoint', and `:body' (Lisp JSON value).  The body is encoded once.  The returned
-envelope holds method, canonical endpoint, absolute URL, route, query,
+`:endpoint', and `:body' (Lisp JSON value).  The body is encoded once.  The
+returned envelope holds method, canonical endpoint, absolute URL, route, query,
 headers, UTF-8 body bytes, body SHA-256, and memory-only redaction
 secrets derived from structural fencing-token fields.  Secrets must not
 be copied into durable markers or journals."

@@ -114,9 +114,12 @@ Core (sync require):
        -> XDG custom file -> external local override
 
 Application (deferred by gsmlg-apps):
-  Org -> Org Note, Elfeed, Agent Editor MCP, GSMLG AI Workbench / inline completion,
+  Org -> Org Note, Elfeed, GSMLG AI Workbench / inline completion,
   Dape (gsmlg-debug), language dispatch modules (gsmlg-lang-*)
 ```
+
+Agent Editor MCP is loaded with `gsmlg-agent` as a core server capability, but
+its listener remains opt-in.
 
 `gsmlg-package-maintenance` is never required on this path; it loads only when
 `M-x gsmlg-elpaca-update-package` runs.
@@ -277,7 +280,7 @@ The repository is immutable at runtime. Defaults are:
 | Disposable cache | `${XDG_CACHE_HOME:-~/.cache}/emacs/` | Elpaca cache, native compilation, URL cache, Org persistence, local and remote auto-save files |
 | Mutable state | `${XDG_STATE_HOME:-~/.local/state}/emacs/` | customizations, backups, auto-save index, recentf, savehist, save-place, bookmarks, project list, TRAMP, desktop, Transient, multiple-cursors, Eshell, network security, Org clock/ID, server authentication |
 
-| Agent Editor discovery state | `${XDG_STATE_HOME:-~/.local/state}/emacs-agent-editor/` | per-daemon connection metadata |
+| Agent Editor discovery state | `${XDG_STATE_HOME:-~/.local/state}/emacs/agent-editor/` | singleton connection metadata |
 
 First-party compilation tests use temporary output and clean it. `.elc`, `.eln`,
 package repositories, history, customizations, caches, and application
@@ -369,10 +372,11 @@ frame size, position, and window layout, saves without an exit prompt, and is
 controlled by `gsmlg-desktop-save-enabled`; its default filter excludes remote
 files.
 
-Normal interactive startup calls `server-start` by default. Set
-`gsmlg-server-autostart` to `nil` in the local override to disable this for a
-non-daemon process. A daemon already provides its own server, and batch mode
-always refuses to start one. Server authentication files live under XDG state.
+Normal interactive startup does not call `server-start` by default. Set
+`gsmlg-server-autostart` to `t` in the local override to enable this for a
+non-daemon process, or use `M-x gsmlg-server-start`. A daemon already provides
+its own server, and batch mode always refuses to start one. Server
+authentication files live under XDG state.
 UNIX server sockets stay on the Emacs/emacsclient default path
 (`$XDG_RUNTIME_DIR/emacs` or `/tmp/emacs$UID`) so `emacsclient` needs no
 `EMACS_SOCKET_NAME`.
@@ -382,9 +386,10 @@ UNIX server sockets stay on the Emacs/emacsclient default path
 Agent Editor MCP binds to `127.0.0.1` only. Port 9876 is the default and
 `EMACS_AGENT_PORT` may override it. The package API also accepts port `0`
 explicitly to request an ephemeral port. The listener follows the local Emacs
-server lifecycle by default: it starts only after this process owns the server
-and stops when the server stops. Set `gsmlg-agent-autostart` to `nil` to opt
-out, or use `M-x gsmlg-agent-start` for explicit startup.
+server lifecycle when explicitly enabled. It starts only after this process
+owns the server and stops when the server stops. Set `gsmlg-agent-autostart` to
+`t`, set `EMACS_AGENT_AUTOSTART=1`, or use `M-x gsmlg-agent-start` for explicit
+startup.
 
 One Emacs process owns one editor runtime, one mutation queue, and one
 canonical document registry. It can manage direct absolute local files and
@@ -393,7 +398,7 @@ semantic and relative-path context; they are never implicit request state and
 do not own buffers. The recommended deployment is one named `agent-editor`
 daemon with one endpoint. The endpoint supports MCP versions `2026-07-28`,
 `2025-11-25`, and `2025-06-18`. Its authoritative connection metadata is
-`${XDG_STATE_HOME:-~/.local/state}/emacs-agent-editor/<daemon>/connection.json`.
+`${XDG_STATE_HOME:-~/.local/state}/emacs/agent-editor/connection.json`.
 Stopping MCP with `M-x gsmlg-agent-stop` stops only the listener, never the
 Emacs daemon. A listener failure is reported without aborting Emacs startup.
 

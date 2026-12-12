@@ -22,9 +22,10 @@ path. Repeating the installer leaves the correct link unchanged.
 gone; only `lisp/`, `lisp/lang/`, and the exact Agent Editor MCP and Org Note
 package directories are added to `load-path`.
 
-Normal interactive startup starts an Emacs server by default. Set
-`gsmlg-server-autostart` to `nil` in the local override to disable it. Daemons
-already provide their own server, and batch mode cannot start one.
+Normal interactive startup does not start an Emacs server by default. Set
+`gsmlg-server-autostart` to `t` in the local override, or use
+`M-x gsmlg-server-start`, to enable it. Daemons already provide their own
+server, and batch mode cannot start one.
 
 UNIX server sockets use the Emacs / `emacsclient` default
 (`$XDG_RUNTIME_DIR/emacs` or `/tmp/emacs$UID`). They are no longer forced under
@@ -57,7 +58,7 @@ The following mutable files also moved out of the checkout:
   the XDG state root;
 - the Elfeed database to the XDG data root;
 - Agent Editor MCP metadata to
-  `${XDG_STATE_HOME:-~/.local/state}/emacs-agent-editor/<daemon>/connection.json`.
+  `${XDG_STATE_HOME:-~/.local/state}/emacs/agent-editor/connection.json`.
 
 Do not copy the former checkout-local history, desktop, project cache, or
 package directories into the new configuration. If a specific history file
@@ -189,10 +190,10 @@ longer receives Elfeed database files.
 
 The Agent Editor package itself remains vendored, but the old unconditional
 integration is gone. Batch startup never opens its listener. Interactive
-startup follows the local Emacs server lifecycle by default and can be
-disabled with `gsmlg-agent-autostart`. Version 0.3 removes the legacy startup
-directory setting and starts a project-optional editor runtime without
-consulting `default-directory`.
+startup follows the local Emacs server lifecycle only when explicitly enabled
+with `gsmlg-agent-autostart` or `EMACS_AGENT_AUTOSTART=1`. Version 0.3 removes
+the legacy startup directory setting and starts a project-optional editor
+runtime without consulting `default-directory`.
 
 Port 9876 remains the default, with `EMACS_AGENT_PORT` as an override, and the
 listener remains bound to `127.0.0.1`. The package API accepts port `0`
@@ -205,7 +206,7 @@ stopping the Emacs daemon.
 Connection discovery now has one authoritative location:
 
 ```text
-${XDG_STATE_HOME:-~/.local/state}/emacs-agent-editor/<daemon>/connection.json
+${XDG_STATE_HOME:-~/.local/state}/emacs/agent-editor/connection.json
 ```
 
 The former dotfiles integration path below

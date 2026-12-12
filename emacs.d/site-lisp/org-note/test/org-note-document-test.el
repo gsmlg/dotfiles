@@ -128,6 +128,10 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
   (should (eq (lookup-key org-note-document-mode-map [remap save-buffer])
               #'org-note-document-save)))
 
+(ert-deftest org-note-document-ediff-control-variable-is-declared ()
+  "The Ediff control buffer variable is declared for lexical compilation."
+  (should (boundp 'ediff-control-buffer)))
+
 (ert-deftest org-note-document-open-cleans-up-after-population-error ()
   "A failed population leaves no newly-created document buffer behind."
   (cl-letf (((symbol-function 'org-note-operation-get-document)

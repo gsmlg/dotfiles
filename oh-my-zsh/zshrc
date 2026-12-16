@@ -1,8 +1,10 @@
 # If you come from bash you might have to change your $PATH.
 # export PATH=$HOME/bin:/usr/local/bin:$PATH
 
-# Path to your oh-my-zsh installation.
-export ZSH=$HOME/.dotfiles/oh-my-zsh
+# Resolve the installed .zshrc symlink back to the bundled Oh My Zsh.
+export ZSH="${${(%):-%x}:A:h}"
+ZSH_CACHE_DIR="${ZSH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/oh-my-zsh}"
+export LANG="${LANG:-en_US.UTF-8}"
 
 # Set name of the theme to load. Optionally, if you set this to "random"
 # it'll load a random theme each time that oh-my-zsh is loaded.
@@ -24,11 +26,8 @@ ZSH_THEME="jonathan"
 # sensitive completion must be off. _ and - will be interchangeable.
 # HYPHEN_INSENSITIVE="true"
 
-# Uncomment the following line to disable bi-weekly auto-update checks.
-DISABLE_AUTO_UPDATE="true"
-
-# Uncomment the following line to change how often to auto-update (in days).
-# export UPDATE_ZSH_DAYS=13
+# Updates to the bundled framework are managed in this repository.
+zstyle ':omz:update' mode disabled
 
 # Uncomment the following line to disable colors in ls.
 # DISABLE_LS_COLORS="true"
@@ -73,15 +72,11 @@ plugins=(
   node
 )
 
-source $ZSH/oh-my-zsh.sh
+source "$ZSH/oh-my-zsh.sh"
 
 # User configuration
 
 # export MANPATH="/usr/local/man:$MANPATH"
-
-# You may need to manually set your language environment
-export LANG=en_US.UTF-8
-export LC_ALL=en_US.UTF-8
 
 # Preferred editor for local and remote sessions
 # if [[ -n $SSH_CONNECTION ]]; then
@@ -111,9 +106,8 @@ test -e "${HOME}/.iterm2_shell_integration.zsh" && source "${HOME}/.iterm2_shell
 
 autoload -U +X bashcompinit && bashcompinit
 
-test -x /usr/local/bin/mc && complete -o nospace -C /usr/local/bin/mc mc
-
-test -x /usr/local/bin/terraform && complete -o nospace -C /usr/local/bin/terraform terraform
+(( $+commands[mc] )) && complete -o nospace -C "$commands[mc]" mc
+(( $+commands[terraform] )) && complete -o nospace -C "$commands[terraform]" terraform
 
 
 ## [Completion]
@@ -125,7 +119,8 @@ test -x /usr/local/bin/terraform && complete -o nospace -C /usr/local/bin/terraf
 export GSMLG_EMACS_SERVER_NAME="${GSMLG_EMACS_SERVER_NAME:-main}"
 _gsmlg_emacs_bin="${GSMLG_EMACS:-emacs}"
 _gsmlg_emacsclient_bin="${GSMLG_EMACSCLIENT:-emacsclient}"
-_gsmlg_emacs_helper="${DOTFILES_DIR:-$HOME/.dotfiles}/bin/gsmlg-emacs"
+_gsmlg_emacs_helper="${DOTFILES_DIR:-${ZSH:h}}/bin/gsmlg-emacs"
+_gsmlg_emacs_helper=${(q)_gsmlg_emacs_helper}
 
 export EDITOR="${EDITOR:-${_gsmlg_emacsclient_bin} -s ${GSMLG_EMACS_SERVER_NAME} -nw}"
 export VISUAL="${VISUAL:-${_gsmlg_emacsclient_bin} -s ${GSMLG_EMACS_SERVER_NAME} -c}"
@@ -145,8 +140,6 @@ alias emacs-start="${_gsmlg_emacs_helper} start"
 # Escape hatch: standalone Emacs for diagnosis only.
 alias emacs-solo="command ${_gsmlg_emacs_bin}"
 
-if test -f ~/.zshrc.local
-then
-  source ~/.zshrc.local
+if [[ -f "$HOME/.zshrc.local" && -r "$HOME/.zshrc.local" ]]; then
+  source "$HOME/.zshrc.local"
 fi
-

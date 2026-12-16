@@ -58,11 +58,12 @@ command W w !sudo tee % > /dev/null
 " Set 7 lines to the cursor - when moving vertically using j/k
 set so=7
 
-" Avoid garbled characters in Chinese language windows OS
-let $LANG='en' 
-set langmenu=en
-source $VIMRUNTIME/delmenu.vim
-source $VIMRUNTIME/menu.vim
+" Use English menus on Windows without changing the shell locale.
+if has('win32') && has('menu')
+  set langmenu=en
+  runtime! delmenu.vim
+  runtime! menu.vim
+endif
 
 " Turn on the Wild menu
 set wildmenu
@@ -153,7 +154,7 @@ if has("gui_running")
     set guitablabel=%M\ %t
 endif
 
-" Set utf8 as standard encoding and en_US as the standard language
+" Use UTF-8 without overriding the system language
 set encoding=utf8
 
 " Use Unix as the standard file type
@@ -189,8 +190,6 @@ set tw=500
 set ai "Auto indent
 set si "Smart indent
 set wrap "Wrap lines
-
-set paste
 
 """"""""""""""""""""""""""""""
 " => Visual mode related

@@ -2,9 +2,9 @@
 
 ## Repository scope
 
-This repository manages the user's Emacs, Zsh, Vim, Git, mbsync, and msmtp
-configuration. Work on the subsystem named by the request and do not reformat
-or refactor adjacent dotfiles.
+This repository manages the user's Emacs, Zsh, Vim, Neovim, Git, SSH, mbsync,
+and msmtp configuration. Work on the subsystem named by the request and do
+not reformat or refactor adjacent dotfiles.
 
 `install.sh` installs the Emacs configuration as:
 
@@ -12,8 +12,13 @@ or refactor adjacent dotfiles.
 ${XDG_CONFIG_HOME:-$HOME/.config}/emacs -> <repository>/emacs.d
 ```
 
-It also preserves the existing non-Emacs installation behavior. Never edit a
-deployed symlink under `$HOME`; edit the tracked source in this repository.
+Never edit a deployed symlink under `$HOME`. Edit the tracked source in this
+repository. Keep machine-specific shell settings in
+`~/.zshenv.local` and `~/.zshrc.local`, and SSH host entries in
+`~/.ssh/config.d/`. Preserve the include in `ssh_config`.
+
+Neovim loads `nvim/init.lua` independently of Vim. Run `./test-neovim.sh`
+after changing its configuration or installation.
 
 ## Emacs baseline and architecture
 
@@ -136,7 +141,10 @@ Do not override the user's SSH control settings.
 - Optional Babel libraries and host-specific paths must not make startup fail.
 - Batch mode must start neither an Emacs server nor Agent Editor MCP.
 - Normal GUI startup must not create a server unless explicitly enabled.
-- Agent Editor MCP autostart is opt-in and starts a project-optional runtime.
+- Keep `gsmlg-server-autostart` and `gsmlg-agent-autostart` disabled by default.
+  MCP autostart requires this process to own a live server. Scope
+  `EMACS_AGENT_AUTOSTART=1` to integration tests that need MCP, as in the
+  named-daemon check in `test-emacs-startup.sh`.
 - The bundled MCP implementation supports direct absolute files and zero or
   more explicitly registered projects in one Emacs process. Never introduce
   implicit current-project request state.
@@ -144,6 +152,12 @@ Do not override the user's SSH control settings.
   package change.
 
 ## Installer safety
+
+Use `./emacs.d/tests/install-test.sh` for migration checks. For manual
+installer tests, isolate `HOME` and `XDG_CONFIG_HOME` and set `DOTFILES_DIR`
+to the absolute checkout path. The installer defaults to `$HOME/.dotfiles`.
+It can overwrite Vim, Git, and mail settings. Preserve the skip behavior
+for existing Neovim, Zsh, and SSH configuration paths.
 
 The Emacs section of `install.sh` may remove only a legacy symlink that
 resolves exactly to this repository's Emacs configuration or `init.el`.
@@ -172,8 +186,13 @@ The component entrypoints are:
 ./emacs.d/site-lisp/org-note/run_tests.sh
 ```
 
-The complete runner owns the ERT suite. First-party byte-compiler warnings are
-failures. Checkdoc must pass, generated `.elc` and `.eln` files must be
+The runner discovers `emacs.d/tests/*-test.el` and runs both bundled package
+suites. It compares Git status (including ignored files) and checkout contents
+before and after the run. Keep test data outside the checkout and avoid
+concurrent edits during the suite.
+
+First-party byte-compiler warnings are failures. Checkdoc must pass,
+generated `.elc` and `.eln` files must be
 removed, and `git status --short` after testing must show no generated runtime
 files.
 

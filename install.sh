@@ -153,13 +153,28 @@ else
   echo "  ✓ Symlinked ~/.mbsyncrc and ~/.msmtprc"
 fi
 
-# Step 3: Vim configuration
-echo "[3/6] Installing Vim configuration..."
+# Step 3: Vim and Neovim configuration
+echo "[3/6] Installing Vim and Neovim configurations..."
 if is_file_identical "$DOTFILES_DIR/vimrc/vimrcs/basic.vim" "$HOME/.vimrc"; then
   echo "  - Already installed ~/.vimrc (skipping)"
 else
   cat "$DOTFILES_DIR/vimrc/vimrcs/basic.vim" > "$HOME/.vimrc"
   echo "  ✓ Generated ~/.vimrc"
+fi
+
+if [ ! -f "$DOTFILES_DIR/nvim/init.lua" ]; then
+  echo "  ✗ Missing Neovim configuration: $DOTFILES_DIR/nvim/init.lua" >&2
+  exit 1
+fi
+nvim_source="$(canonical_existing_path "$DOTFILES_DIR/nvim")"
+nvim_link="${XDG_CONFIG_HOME:-$HOME/.config}/nvim"
+if symlink_points_to_path "$nvim_link" "$nvim_source"; then
+  echo "  - Already linked $nvim_link -> $nvim_source (skipping)"
+elif [ -e "$nvim_link" ] || [ -L "$nvim_link" ]; then
+  echo "  - $nvim_link already exists (skipping; not managed by this installer)"
+else
+  ln -s "$nvim_source" "$nvim_link"
+  echo "  ✓ Symlinked $nvim_link -> $nvim_source"
 fi
 
 # Step 4: Zsh environment and Oh-My-Zsh configuration

@@ -65,17 +65,12 @@ revision, and the new revision.  Its return value becomes `changeset_id'.")
      ((= bs be) (and (>= bs as) (< bs ae)))
      (t (< (max as bs) (min ae be))))))
 
-(defun emacs-agent-edit--validate-ranges (document edits)
-  "Return normalized EDITS after all guards pass for DOCUMENT."
-  (unless (and (listp edits) edits)
-    (emacs-agent-signal 'invalid_position :field 'edits))
-  (let* ((ranges (mapcar (lambda (edit)
-                           (emacs-agent-edit--normalize document edit))
-                         edits))
-         (ordered (sort (copy-sequence ranges)
-                        (lambda (a b)
-                          (< (emacs-agent-edit-range-start a)
-                             (emacs-agent-edit-range-start b))))))
+(defun emacs-agent-edit--assert-disjoint (ranges)
+  "Reject overlapping normalized RANGES before any edit is applied."
+  (let ((ordered (sort (copy-sequence ranges)
+                       (lambda (a b)
+                         (< (emacs-agent-edit-range-start a)
+                            (emacs-agent-edit-range-start b))))))
     (cl-loop for tail on ordered
              for current = (car tail)
              for next = (cadr tail)
@@ -84,7 +79,16 @@ revision, and the new revision.  Its return value becomes `changeset_id'.")
                                     :first
                                     (emacs-agent-edit-range-source current)
                                     :second
-                                    (emacs-agent-edit-range-source next)))
+                                    (emacs-agent-edit-range-source next)))))
+
+(defun emacs-agent-edit--validate-ranges (document edits)
+  "Return normalized EDITS after all guards pass for DOCUMENT."
+  (unless (and (listp edits) edits)
+    (emacs-agent-signal 'invalid_position :field 'edits))
+  (let ((ranges (mapcar (lambda (edit)
+                          (emacs-agent-edit--normalize document edit))
+                        edits)))
+    (emacs-agent-edit--assert-disjoint ranges)
     (with-current-buffer (emacs-agent-document-buffer document)
       (dolist (range ranges)
         (when-let* ((expected (emacs-agent-edit-range-expected-text range)))

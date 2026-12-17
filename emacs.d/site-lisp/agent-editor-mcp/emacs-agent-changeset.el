@@ -100,9 +100,8 @@
           (emacs-agent-resolved-target-canonical-path target))
          (registry
           (emacs-agent-runtime-document-registry runtime))
-         (document (gethash canonical registry))
-         (status (emacs-agent-document-status runtime target)))
-    (setq document (or document (gethash canonical registry)))
+         (status (emacs-agent-document-status runtime target))
+         (document (gethash canonical registry)))
     (cond
      ((and document
            (buffer-live-p (emacs-agent-document-buffer document)))
@@ -583,7 +582,7 @@ When CHANGESET-ID is nil, concatenate all active change-set diffs."
           (emacs-agent-resolved-target-canonical-path target))
          (registry
           (emacs-agent-runtime-document-registry runtime))
-         (document (gethash canonical registry))
+         (document (emacs-agent-document--registered registry canonical))
          (buffer
           (and
            document

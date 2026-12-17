@@ -974,6 +974,36 @@ declared as arrays in the advertised schema."
         (set-window-buffer window original)
         (kill-buffer unrelated)))))
 
+(ert-deftest emacs-agent-wire-rollback-encodes-absent-file-revisions ()
+  (emacs-agent-editor-test--with-server
+    (dolist (operation '("create" "move" "delete"))
+      (let* ((path (expand-file-name (concat operation ".txt") root))
+             (destination (expand-file-name "moved.txt" root))
+             (args (list (cons 'path path))))
+        (if (equal operation "create")
+            (push '(content . "text\n") args)
+          (write-region "text\n" nil path nil 'silent)
+          (push (cons 'expected_revision
+                      (emacs-agent-wire-test--revision path)) args)
+          (when (equal operation "move")
+            (push (cons 'new_path destination) args)))
+        (let* ((result (emacs-agent-wire-test--call
+                        (concat "emacs_agent_document_" operation) args))
+               (rollback (emacs-agent-wire-test--call
+                          "emacs_agent_changeset_rollback"
+                          (list (assq 'changeset_id result)))))
+          (should (eq t (alist-get 'applied rollback)))
+          (dolist (field '(old_revisions new_revisions))
+            (seq-doseq (entry (alist-get field rollback))
+              (let ((revision (alist-get 'revision entry)))
+                (should (or (stringp revision) (eq revision :false))))))
+          (should-not (file-exists-p destination))
+          (if (equal operation "create")
+              (should-not (file-exists-p path))
+            (with-temp-buffer
+              (insert-file-contents path)
+              (should (equal (buffer-string) "text\n")))))))))
+
 (ert-deftest emacs-agent-wire-checkpoint-and-rollback-use-write-contract ()
   (emacs-agent-editor-test--with-server
     (let* ((absolute (expand-file-name "checkpoint.txt" root))

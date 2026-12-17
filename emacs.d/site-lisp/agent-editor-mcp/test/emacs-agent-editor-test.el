@@ -303,6 +303,64 @@ No project is registered automatically."
   (let ((coding-system-for-write 'utf-8-unix))
     (write-region content nil path nil 'silent)))
 
+(ert-deftest emacs-agent-editor-create-preserves-unsaved-draft ()
+  (emacs-agent-editor-test--with-server
+    (let* ((path (expand-file-name "draft.txt" root))
+           (buffer (find-file-noselect path))
+           (args (list (cons 'path path) '(content . "agent\n"))))
+      (with-current-buffer buffer
+        (insert "draft\n")
+        (let ((undo buffer-undo-list))
+          (dolist (request (list args (cons '(dry_run . t) args)))
+            (let ((err (should-error
+                        (emacs-agent-editor--document-create request nil)
+                        :type 'emacs-agent-tool-error)))
+              (should (equal (alist-get 'code (cadr err))
+                             "DOCUMENT_ALREADY_EXISTS"))))
+          (should (equal (buffer-string) "draft\n"))
+          (should (buffer-modified-p))
+          (should (eq undo buffer-undo-list))
+          (should-not (file-exists-p path)))))))
+
+(ert-deftest emacs-agent-editor-move-refuses-an-unsaved-destination ()
+  (emacs-agent-editor-test--with-server
+    (let* ((source (expand-file-name "source.txt" root))
+           (target (expand-file-name "target.txt" root))
+           (buffer (find-file-noselect target))
+           (context (emacs-agent-editor-test--request-context)))
+      (emacs-agent-editor-test--write-file source "on disk\n")
+      (with-current-buffer buffer (insert "draft\n"))
+      (let* ((read (emacs-agent-editor--document-read
+                    `((path . ,source)) context))
+             (args `((path . ,source) (new_path . ,target)
+                     (expected_revision . ,(alist-get 'revision read)))))
+        (dolist (request (list (cons '(dry_run . t) args) args))
+          (let ((err (should-error
+                      (emacs-agent-editor--document-move request context)
+                      :type 'emacs-agent-tool-error)))
+            (should (equal (alist-get 'code (cadr err)) "DOCUMENT_ALREADY_EXISTS")))))
+      (should (file-exists-p source))
+      (should-not (file-exists-p target))
+      (should (buffer-modified-p buffer))
+      (should (equal (with-current-buffer buffer (buffer-string)) "draft\n")))))
+
+(ert-deftest emacs-agent-editor-create-checks-drafts-when-dequeued ()
+  (emacs-agent-editor-test--with-server
+    (let ((path (expand-file-name "late.txt" root))
+          (runtime emacs-agent-editor--runtime)
+          buffer)
+      (emacs-agent-runtime-enqueue-mutation
+       runtime
+       (lambda ()
+         (emacs-agent-editor--document-create
+          `((path . ,path) (content . "agent\n")) nil)
+         (should (emacs-agent-runtime-mutation-queue runtime))
+         (setq buffer (find-file-noselect path))
+         (with-current-buffer buffer (insert "draft\n"))))
+      (should (buffer-modified-p buffer))
+      (should (equal (with-current-buffer buffer (buffer-string)) "draft\n"))
+      (should-not (file-exists-p path)))))
+
 (ert-deftest emacs-agent-editor-starts-project-free-with-v2-connection ()
   (emacs-agent-editor-test--with-server
     (should (emacs-agent-editor-running-p))
@@ -354,6 +412,44 @@ No project is registered automatically."
           (file-name-directory
            emacs-agent-editor--connection-file))
          #o777)))))
+
+(ert-deftest emacs-agent-editor-stop-preserves-newer-instance-metadata ()
+  (emacs-agent-editor-test--with-server
+    (let ((file emacs-agent-editor--connection-file)
+          (newer (emacs-agent-runtime-create :instance-id "other-instance")))
+      (let ((emacs-agent-editor--connection-file nil))
+        (emacs-agent-editor--write-connection-file newer 10002 nil))
+      (emacs-agent-editor-stop)
+      (should (file-exists-p file))
+      (let ((emacs-agent-editor--connection-file file))
+        (should (equal (alist-get 'instance_id (emacs-agent-editor-test--metadata))
+                       "other-instance"))))))
+
+(ert-deftest emacs-agent-editor-connection-cleanup-serializes-publication ()
+  (emacs-agent-editor-test--with-server
+    (let ((file emacs-agent-editor--connection-file)
+          (newer (emacs-agent-runtime-create :instance-id "other-instance"))
+          (delete (symbol-function 'delete-file))
+          (create-lockfiles nil)
+          blocked)
+      (cl-letf (((symbol-function 'delete-file)
+                 (lambda (path &optional trash)
+                   (when (equal path file)
+                     (let ((emacs-agent-editor--connection-file nil))
+                       (setq blocked
+                             (should-error
+                              (emacs-agent-editor--write-connection-file
+                               newer 10002 nil)))))
+                   (funcall delete path trash))))
+        (emacs-agent-editor--remove-connection-file))
+      (should blocked)
+      (should-not (file-exists-p file))
+      (let ((emacs-agent-editor--connection-file nil)
+            (emacs-agent-editor--runtime newer))
+        (emacs-agent-editor--write-connection-file newer 10002 nil)
+        (should (file-exists-p file))
+        (emacs-agent-editor--remove-connection-file)
+        (should-not (file-exists-p file))))))
 
 (ert-deftest emacs-agent-editor-token-authentication-is-disabled-by-default ()
   (let* ((state

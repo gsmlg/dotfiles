@@ -196,15 +196,21 @@ when they are not the active connection file."
   "Start the Agent Editor MCP listener and update lifecycle state.
 
 When NOERROR is non-nil, capture failures into `failed' without signaling."
-  (unless (gsmlg-agent--ensure-package)
-    (setq gsmlg-agent-state 'failed)
-    (user-error "Agent Editor MCP is unavailable; inspect startup messages"))
   (setq gsmlg-agent-state 'starting)
   (condition-case error-data
-      (prog1 (emacs-agent-editor-start (gsmlg-agent--resolved-port))
-        (gsmlg-agent--remove-legacy-connection-file)
-        (setq gsmlg-agent-state 'running
-              gsmlg-agent-last-error nil))
+      (progn
+        (unless (gsmlg-agent--ensure-package)
+          (user-error "Agent Editor MCP is unavailable; inspect startup messages"))
+        (prog1 (emacs-agent-editor-start (gsmlg-agent--resolved-port))
+          (setq gsmlg-agent-state 'running
+                gsmlg-agent-last-error nil)
+          (condition-case cleanup-error
+              (gsmlg-agent--remove-legacy-connection-file)
+            (error
+             (display-warning
+              'gsmlg-agent
+              (format "Agent Editor MCP legacy metadata cleanup failed: %s"
+                      (error-message-string cleanup-error)))))))
     (error
      (setq gsmlg-agent-state 'failed
            gsmlg-agent-last-error (error-message-string error-data))
@@ -337,25 +343,11 @@ clear a sticky `failed' state before reconciling."
     (find-file connection)))
 
 (defun gsmlg-agent-autostart-maybe ()
-  "Start Agent Editor MCP when explicit interactive autostart is enabled.
-
-Unlike `gsmlg-agent-reconcile', this command does not require a live Emacs
-server.  Server lifecycle sensors call reconcile instead.  Returns the
-listener start result when this call transitions into `running', otherwise
-nil."
-  (unless noninteractive
-    (when (gsmlg-agent--autostart-enabled-p)
-      (let ((was-running (gsmlg-agent--listener-running-p)))
-        (cond
-         (was-running nil)
-         (t
-          (condition-case error-data
-              (let ((result (gsmlg-agent--transition-start t)))
-                (and (eq gsmlg-agent-state 'running) result))
-            (error
-             (message "Agent Editor MCP autostart failed: %s"
-                      (error-message-string error-data))
-             nil))))))))
+  "Start Agent Editor MCP for an owned server when autostart is enabled.
+Return the listener start result only when this call starts the listener."
+  (when (and (eq (gsmlg-agent--desired-state) 'running)
+             (not (gsmlg-agent--listener-running-p)))
+    (gsmlg-agent-reconcile)))
 
 (defalias 'gsmlg/agent-editor-mcp-autostart
   #'gsmlg-agent-autostart-maybe)
@@ -403,6 +395,11 @@ nil."
   (when (gsmlg-agent--listener-running-p)
     (gsmlg-agent--transition-stop))
   (setq gsmlg-agent-state 'disabled))
+
+(defun gsmlg-agent-unload-function ()
+  "Remove Agent Editor MCP sensors and stop the listener before unloading."
+  (gsmlg-agent-remove-lifecycle)
+  nil)
 
 (gsmlg-agent-install-lifecycle)
 

@@ -38,6 +38,66 @@
   (goto-char (point-max))
   (insert "dirty after save\n"))
 
+(defun emacs-agent-transaction-test--plan (runtime path edits)
+  "Plan exact EDITS against the current PATH in RUNTIME."
+  (let* ((target (emacs-agent-project-resolve-target runtime path))
+         (revision (emacs-agent-document-revision-for-target runtime target)))
+    (emacs-agent-transaction-plan
+     runtime `(((path . ,path) (expected_revision . ,revision)
+                (edits . ,edits))))))
+
+(ert-deftest emacs-agent-transaction-matches-case-exactly ()
+  (emacs-agent-transaction-test--runtime
+    (let ((path (expand-file-name "case.txt" root))
+          (case-fold-search t))
+      (write-region "FOO foo" nil path)
+      (emacs-agent-transaction-apply
+       (emacs-agent-transaction-test--plan
+        runtime path '(((old_text . "foo") (new_text . "x") (replace_all . t)))))
+      (with-current-buffer (find-buffer-visiting path)
+        (should (equal (buffer-string) "FOO x"))))))
+
+(ert-deftest emacs-agent-transaction-replacements-share-original-revision ()
+  (emacs-agent-transaction-test--runtime
+    (let ((path (expand-file-name "swap.txt" root)))
+      (write-region "a b" nil path)
+      (emacs-agent-transaction-apply
+       (emacs-agent-transaction-test--plan
+        runtime path '(((old_text . "a") (new_text . "b") (replace_all . t))
+                       ((old_text . "b") (new_text . "a") (replace_all . t)))))
+      (with-current-buffer (find-buffer-visiting path)
+        (should (equal (buffer-string) "b a"))))))
+
+(ert-deftest emacs-agent-transaction-rejects-overlapping-replacements ()
+  (emacs-agent-transaction-test--runtime
+    (let ((path (expand-file-name "overlap.txt" root)))
+      (write-region "abc" nil path)
+      (let ((err (should-error
+                  (emacs-agent-transaction-test--plan
+                   runtime path '(((old_text . "ab") (new_text . "x"))
+                                  ((old_text . "bc") (new_text . "y"))))
+                  :type 'emacs-agent-error)))
+        (should (eq (emacs-agent-error-code err) 'overlapping_edits))))))
+
+(ert-deftest emacs-agent-transaction-undo-keeps-earlier-and-human-edits ()
+  (emacs-agent-transaction-test--runtime
+    (let ((path (expand-file-name "undo.txt" root)))
+      (write-region "one\n" nil path)
+      (with-current-buffer (find-file-noselect path)
+        (buffer-enable-undo)
+        (goto-char (point-max))
+        (insert "human\n")
+        (dolist (pair '(("one" "two") ("two" "three")))
+          (emacs-agent-transaction-apply
+           (emacs-agent-transaction-test--plan
+            runtime path `(((old_text . ,(car pair)) (new_text . ,(cadr pair)))))))
+        (let ((last-command nil) this-command pending-undo-list)
+          (undo-boundary)
+          (undo-only 1)
+          (should (equal (buffer-string) "two\nhuman\n"))
+          (undo-more 1)
+          (should (equal (buffer-string) "one\nhuman\n")))))))
+
 (ert-deftest emacs-agent-transaction-validation-is-all-or-nothing ()
   (emacs-agent-transaction-test--runtime
    (let ((a-path (expand-file-name "a.txt" root))

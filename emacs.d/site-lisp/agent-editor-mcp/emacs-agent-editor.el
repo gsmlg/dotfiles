@@ -153,6 +153,24 @@ Project and daemon identities are not encoded in this path; agents discover
 registered projects through MCP `project_list'."
   (file-name-as-directory emacs-agent-editor-state-directory))
 
+(defun emacs-agent-editor--with-connection-lock (file function)
+  "Run FUNCTION with exclusive access to the connection metadata FILE."
+  ;; Use a separate Emacs lock so visiting FILE cannot take this lock.
+  ;; Never prompt or steal it from another daemon during startup or exit.
+  (let ((lock (concat file ".publish"))
+        (create-lockfiles t)
+        (lock-file-name-transforms nil))
+    (when (file-locked-p lock)
+      (user-error "Agent Editor connection metadata is busy"))
+    (cl-letf (((symbol-function 'ask-user-about-lock)
+               (lambda (&rest _)
+                 (user-error "Agent Editor connection metadata is busy"))))
+      (lock-file lock))
+    (unless (eq t (file-locked-p lock))
+      (user-error "Cannot lock Agent Editor connection metadata"))
+    (unwind-protect (funcall function)
+      (unlock-file lock))))
+
 (defun emacs-agent-editor--write-connection-file (runtime port token)
   "Publish private connection metadata for RUNTIME, PORT, and TOKEN.
 TOKEN is omitted from the metadata when authentication is disabled."
@@ -188,17 +206,27 @@ TOKEN is omitted from the metadata when authentication is disabled."
             (insert (json-serialize metadata))
             (insert "\n"))
           (set-file-modes temporary #o600)
-          (rename-file temporary target t)
+          (emacs-agent-editor--with-connection-lock
+           target (lambda () (rename-file temporary target t)))
           (setq temporary nil)
           (setq emacs-agent-editor--connection-file target))
       (when (and temporary (file-exists-p temporary))
         (delete-file temporary)))))
 
 (defun emacs-agent-editor--remove-connection-file ()
-  "Remove published connection metadata, when present."
-  (when (and emacs-agent-editor--connection-file
-             (file-exists-p emacs-agent-editor--connection-file))
-    (delete-file emacs-agent-editor--connection-file))
+  "Remove connection metadata only while this runtime owns it."
+  (let ((file emacs-agent-editor--connection-file)
+        (runtime emacs-agent-editor--runtime))
+    (when (and file runtime (file-exists-p file))
+      (emacs-agent-editor--with-connection-lock
+       file
+       (lambda ()
+         (when (and (file-regular-p file)
+                    (equal (emacs-agent-runtime-instance-id runtime)
+                           (with-temp-buffer
+                             (insert-file-contents file)
+                             (gethash "instance_id" (json-parse-buffer)))))
+           (delete-file file))))))
   (setq emacs-agent-editor--connection-file nil))
 
 (defun emacs-agent-editor-running-p ()
@@ -894,6 +922,12 @@ The selected buffer is first only when it is one of those runtime buffers."
            :paths paths))
     (emacs-agent-changeset-changeset-id changeset)))
 
+(defun emacs-agent-editor--require-new-path (path)
+  "Reject PATH if it already exists on disk or in a visiting buffer."
+  (when (or (file-exists-p path)
+            (emacs-agent-document--existing-buffer path))
+    (emacs-agent-editor--tool-error 'document_already_exists :path path)))
+
 (defun emacs-agent-editor--document-create (arguments context)
   "Implement `emacs_agent_document_create' for ARGUMENTS and CONTEXT."
   (emacs-agent-editor--call
@@ -915,9 +949,7 @@ The selected buffer is first only when it is one of those runtime buffers."
        (when (> (string-bytes content)
                 emacs-agent-policy-maximum-document-bytes)
          (emacs-agent-editor--tool-error 'document_too_large :path path))
-       (when (file-exists-p path)
-         (emacs-agent-editor--tool-error
-          'document_already_exists :path path))
+       (emacs-agent-editor--require-new-path path)
        (if dry-run
            (emacs-agent-editor--plist-to-alist
             (append
@@ -950,9 +982,7 @@ The selected buffer is first only when it is one of those runtime buffers."
                 (emacs-agent-editor--tool-error
                  'external_change_conflict :path path
                  :reason 'target_identity_changed))
-              (when (file-exists-p current-path)
-                (emacs-agent-editor--tool-error
-                 'document_already_exists :path current-path))
+              (emacs-agent-editor--require-new-path current-path)
               (let* ((document
                       (emacs-agent-document-open
                        runtime current-target t))
@@ -1264,9 +1294,7 @@ is the error raised while changing BUFFER's visited file name."
          (emacs-agent-editor--require-lifecycle-checkpoint
           runtime arguments))
        (emacs-agent-document-reconcile document)
-       (when (file-exists-p new-absolute)
-         (emacs-agent-editor--tool-error
-          'document_already_exists :path new-absolute))
+       (emacs-agent-editor--require-new-path new-absolute)
        (unless
            (equal (emacs-agent-document-revision document)
                   (emacs-agent-editor--argument arguments 'expected_revision))
@@ -1333,9 +1361,7 @@ is the error raised while changing BUFFER's visited file name."
                    'external_change_conflict
                    :path old-absolute
                    :reason 'target_identity_changed))
-                (when (file-exists-p current-new)
-                  (emacs-agent-editor--tool-error
-                   'document_already_exists :path current-new))
+                (emacs-agent-editor--require-new-path current-new)
                 (emacs-agent-document-reconcile document)
                 (unless
                     (equal base
@@ -1425,9 +1451,7 @@ is the error raised while changing BUFFER's visited file name."
                     (setq
                      current-old refreshed-old
                      current-new refreshed-new)))
-                (when (file-exists-p current-new)
-                  (emacs-agent-editor--tool-error
-                   'document_already_exists :path current-new))
+                (emacs-agent-editor--require-new-path current-new)
                 (condition-case error-data
                     (rename-file current-old current-new)
                   ((error quit)
@@ -2344,7 +2368,8 @@ is the error raised while changing BUFFER's visited file name."
                   (lambda (path)
                     `((path . ,path)
                       (revision
-                       . ,(emacs-agent-changeset--revision runtime path))))
+                       . ,(or (emacs-agent-changeset--revision runtime path)
+                              :false))))
                   (emacs-agent-changeset-touched-documents changeset))))
               (documents
                (vconcat
@@ -2385,7 +2410,7 @@ is the error raised while changing BUFFER's visited file name."
             . ,(vconcat
                 (mapcar
                  (lambda (entry)
-                   `((path . ,(car entry)) (revision . ,(cdr entry))))
+                   `((path . ,(car entry)) (revision . ,(or (cdr entry) :false))))
                  old-revisions)))
            (new_revisions . ,(vconcat new-revisions))
            (applied . ,(if dry-run :false t))

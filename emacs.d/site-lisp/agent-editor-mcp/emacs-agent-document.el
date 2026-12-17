@@ -86,16 +86,31 @@
               (file-attribute-modification-time attributes)))
     'missing))
 
+(defun emacs-agent-document--visits-p (buffer canonical)
+  "Return non-nil if BUFFER still visits the local file CANONICAL."
+  (when-let* ((name (and (buffer-live-p buffer) (buffer-file-name buffer))))
+    (and (not (file-remote-p name))
+         (condition-case nil
+             (equal (file-truename name) canonical)
+           (file-error nil)))))
+
 (defun emacs-agent-document--existing-buffer (canonical)
   "Return a live visiting buffer for CANONICAL."
-  (or (get-file-buffer canonical)
-      (cl-find-if
-       (lambda (buffer)
-         (when-let* ((name (buffer-file-name buffer)))
-           (condition-case nil
-               (equal (file-truename name) canonical)
-             (file-error nil))))
-       (buffer-list))))
+  (let ((direct (get-file-buffer canonical)))
+    (if (emacs-agent-document--visits-p direct canonical)
+        direct
+      (cl-find-if (lambda (buffer)
+                    (emacs-agent-document--visits-p buffer canonical))
+                  (buffer-list)))))
+
+(defun emacs-agent-document--registered (registry canonical)
+  "Return the document in REGISTRY for CANONICAL, dropping stale mappings."
+  (when-let* ((document (gethash canonical registry)))
+    (if (emacs-agent-document--visits-p
+         (emacs-agent-document-buffer document) canonical)
+        document
+      (remhash canonical registry)
+      nil)))
 
 (defun emacs-agent-document--buffer-binary-p (buffer)
   "Return non-nil if BUFFER has a NUL character."
@@ -141,10 +156,10 @@ permits a missing leaf but does not insert or save any content."
   (let* ((canonical
           (emacs-agent-resolved-target-canonical-path target))
          (registry (emacs-agent-document--registry runtime))
-         (known (gethash canonical registry))
-         (existing (emacs-agent-document--existing-buffer canonical)))
-    (if (and known
-             (buffer-live-p (emacs-agent-document-buffer known)))
+         (known (emacs-agent-document--registered registry canonical))
+         (existing (unless known
+                     (emacs-agent-document--existing-buffer canonical))))
+    (if known
         (progn
           (emacs-agent-document--assert-buffer-safe
            (emacs-agent-document-buffer known) canonical)
@@ -701,16 +716,10 @@ stable checkpoint error without clearing authoritative buffer content."
   (let* ((absolute
           (emacs-agent-resolved-target-canonical-path target))
          (buffer (emacs-agent-document--existing-buffer absolute))
-         (known
-          (gethash absolute
-                   (emacs-agent-document--registry runtime)))
          (document
-          (cond
-           ((and known
-                 (buffer-live-p (emacs-agent-document-buffer known)))
-            known)
-           ((buffer-live-p buffer)
-            (emacs-agent-document-open runtime target t))))
+          (or (emacs-agent-document--registered
+               (emacs-agent-document--registry runtime) absolute)
+              (and buffer (emacs-agent-document-open runtime target t))))
          (exists (file-exists-p absolute))
          (disk-fingerprint
           (emacs-agent-document--disk-fingerprint absolute))
@@ -799,6 +808,10 @@ Return DOCUMENT.  A dirty buffer and changed disk produce
            runtime path :for-create t))
          (buffer (emacs-agent-document-buffer document))
          (old (emacs-agent-document-disk-fingerprint document)))
+    ;; A queued mutation may still hold the document after a Save As.
+    (unless (emacs-agent-document--visits-p buffer path)
+      (emacs-agent-signal 'external_change_conflict
+                          :path path :reason 'target_identity_changed))
     (emacs-agent-policy-assert-document-target runtime target)
     (let ((new (emacs-agent-document--disk-fingerprint path)))
       (if (emacs-agent-document-degraded document)

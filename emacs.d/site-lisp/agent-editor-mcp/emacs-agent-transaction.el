@@ -10,6 +10,7 @@
 (require 'seq)
 (require 'emacs-agent-changeset)
 (require 'emacs-agent-document)
+(require 'emacs-agent-edit)
 (require 'emacs-agent-project)
 (require 'emacs-agent-request)
 (require 'emacs-agent-runtime)
@@ -27,42 +28,27 @@
   "Read KEY from OBJECT."
   (emacs-agent-document--field object key))
 
-(defun emacs-agent-transaction--replace-in-string (text edit path)
-  "Apply exact replacement EDIT to TEXT for PATH."
-  (let* ((old (emacs-agent-transaction--field edit 'old_text))
-         (new (emacs-agent-transaction--field edit 'new_text))
-         (replace-all
-          (eq (emacs-agent-transaction--field edit 'replace_all) t))
-         (expected
-          (emacs-agent-transaction--field edit 'expected_occurrences))
-         matches)
-    (unless (and (stringp old) (not (string-empty-p old))
-                 (stringp new))
-      (emacs-agent-signal 'invalid_argument :path path :field 'edits))
-    (let ((start 0))
-      (while (string-match (regexp-quote old) text start)
-        (push (cons (match-beginning 0) (match-end 0)) matches)
-        (setq start (match-end 0))))
-    (setq matches (nreverse matches))
-    (let ((count (length matches)))
-      (when (zerop count)
-        (emacs-agent-signal
-         'expected_text_mismatch :path path :actual_occurrences 0))
-      (when (and expected (/= expected count))
-        (emacs-agent-signal
-         'occurrence_count_mismatch :path path
-         :expected_occurrences expected :actual_occurrences count))
-      (when (and (not replace-all) (> count 1))
-        (emacs-agent-signal
-         'ambiguous_text_match :path path :actual_occurrences count))
-      (with-temp-buffer
-        (insert text)
-        (dolist (match
-                 (reverse (if replace-all matches (list (car matches)))))
-          (delete-region (1+ (car match)) (1+ (cdr match)))
-          (goto-char (1+ (car match)))
-          (insert new))
-        (buffer-string)))))
+(defun emacs-agent-transaction--replace-in-string (text edits path)
+  "Resolve all EDITS against the same original TEXT for PATH."
+  (let (ranges)
+    (dolist (edit edits)
+      (let* ((new (emacs-agent-transaction--field edit 'new_text))
+             (matches
+              (emacs-agent-transform--replacement-matches
+               text (emacs-agent-transaction--field edit 'old_text) new
+               (eq (emacs-agent-transaction--field edit 'replace_all) t)
+               (emacs-agent-transaction--field edit 'expected_occurrences)
+               path)))
+        (dolist (match matches)
+          (push (emacs-agent-edit-range--create
+                 :start (1+ (car match)) :end (1+ (cdr match))
+                 :new-text new :source edit)
+                ranges))))
+    (emacs-agent-edit--assert-disjoint ranges)
+    (with-temp-buffer
+      (insert text)
+      (emacs-agent-edit--apply-ranges ranges)
+      (buffer-string))))
 
 (defun emacs-agent-transaction--assert-text-result (path text)
   "Reject unsafe resulting TEXT for canonical PATH."
@@ -87,7 +73,7 @@
               (widen)
               (buffer-substring-no-properties
                (point-min) (point-max)))))
-         (after before))
+         after)
     (unless (equal revision expected-revision)
       (emacs-agent-signal
        'revision_conflict :path path
@@ -95,10 +81,7 @@
        :current_revision revision :requires_reread t))
     (unless (and (listp edits) edits)
       (emacs-agent-signal 'invalid_argument :path path :field 'edits))
-    (dolist (edit edits)
-      (setq after
-            (emacs-agent-transaction--replace-in-string
-             after edit path)))
+    (setq after (emacs-agent-transaction--replace-in-string before edits path))
     (emacs-agent-transaction--assert-text-result path after)
     (emacs-agent-transaction-item--make
      :target target
@@ -348,6 +331,7 @@ REQUEST-CONTEXT attributes the resulting runtime change set."
                             (emacs-agent-document-buffer
                              (emacs-agent-transaction-item-document item))))
                        (with-current-buffer buffer
+                         (undo-boundary)
                          (let ((group (prepare-change-group)))
                            (activate-change-group group)
                            (push (cons buffer group) groups)
@@ -414,6 +398,9 @@ REQUEST-CONTEXT attributes the resulting runtime change set."
                                t))))))
                   (setf (emacs-agent-runtime-health-state runtime)
                         'degraded))))
+             (dolist (entry groups)
+               (with-current-buffer (car entry)
+                 (undo-boundary)))
              (setq effective-changed-items
                    (seq-filter
                     #'emacs-agent-transaction--item-effective-modified-p

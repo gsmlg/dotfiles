@@ -299,15 +299,10 @@ EXPECTED and ACTUAL describe context at REVISION."
             cursor (1+ cursor)))
     offset))
 
-;;;###autoload
-(cl-defun emacs-agent-transform-replace-text
-    (before old-text new-text
-            &key replace-all expected-occurrences path)
-  "Purely plan an exact replacement in BEFORE.
-Return a plist containing `:after', selected zero-based `:matches', and the
-exact `:match_count'.  OLD-TEXT and NEW-TEXT are literal strings.
-REPLACE-ALL and EXPECTED-OCCURRENCES have the same meaning as in
-`emacs-agent-transform-plan-replace'.  PATH is optional error context."
+(defun emacs-agent-transform--replacement-matches
+    (before old-text new-text replace-all expected-occurrences path)
+  "Validate replacing OLD-TEXT with NEW-TEXT in BEFORE for PATH.
+Return zero-based ranges after checking REPLACE-ALL and EXPECTED-OCCURRENCES."
   (unless (stringp before)
     (emacs-agent-signal 'invalid_argument :field 'before))
   (unless (and (stringp old-text) (not (string-empty-p old-text)))
@@ -343,13 +338,23 @@ REPLACE-ALL and EXPECTED-OCCURRENCES have the same meaning as in
       (when (and (not replace-all) (> count 1))
         (emacs-agent-signal
          'ambiguous_text_match :path path :actual_occurrences count))
-      (let ((selected (if replace-all matches (list (car matches)))))
-        (list
-         :before before
-         :after
-         (emacs-agent-transform--replace-after before selected new-text)
-         :matches selected
-         :match_count count)))))
+      matches)))
+
+;;;###autoload
+(cl-defun emacs-agent-transform-replace-text
+    (before old-text new-text
+            &key replace-all expected-occurrences path)
+  "Purely plan an exact replacement in BEFORE.
+Return a plist containing `:after', selected zero-based `:matches', and the
+exact `:match_count'.  OLD-TEXT and NEW-TEXT are literal strings.
+REPLACE-ALL and EXPECTED-OCCURRENCES have the same meaning as in
+`emacs-agent-transform-plan-replace'.  PATH is optional error context."
+  (let ((matches (emacs-agent-transform--replacement-matches
+                  before old-text new-text replace-all expected-occurrences path)))
+    (list :before before
+          :after (emacs-agent-transform--replace-after before matches new-text)
+          :matches matches
+          :match_count (length matches))))
 
 ;;;###autoload
 (cl-defun emacs-agent-transform-plan-replace

@@ -57,6 +57,35 @@ When CREATE is non-nil, permit a missing leaf."
         (should (plist-get result :modified))
         (should (string-prefix-p "rev:" (plist-get result :revision)))))))
 
+(ert-deftest emacs-agent-document-save-as-detaches-the-old-path ()
+  (emacs-agent-document-test-with-file "original\n"
+    (let* ((target (emacs-agent-document-test-direct-target runtime path))
+           (document (emacs-agent-document-open runtime target))
+           (buffer (emacs-agent-document-buffer document))
+           (revision (emacs-agent-document-revision document)))
+      (with-current-buffer buffer
+        (write-file (expand-file-name "other.txt" root))
+        (insert "unsaved "))
+      (should (equal (plist-get (emacs-agent-document-status runtime target)
+                                :revision)
+                     revision))
+      (should (equal (plist-get (emacs-agent-document-read runtime target)
+                                :content)
+                     "original\n"))
+      (should-not (eq buffer (emacs-agent-document-buffer
+                              (emacs-agent-document-open runtime target))))
+      (should (buffer-modified-p buffer)))))
+
+(ert-deftest emacs-agent-document-reconcile-refuses-retargeted-buffer ()
+  (emacs-agent-document-test-with-file "original\n"
+    (let* ((target (emacs-agent-document-test-direct-target runtime path))
+           (document (emacs-agent-document-open runtime target)))
+      (with-current-buffer (emacs-agent-document-buffer document)
+        (write-file (expand-file-name "other.txt" root)))
+      (let ((err (should-error (emacs-agent-document-reconcile document)
+                               :type 'emacs-agent-error)))
+        (should (eq (emacs-agent-error-code err) 'external_change_conflict))))))
+
 (ert-deftest emacs-agent-document-project-and-direct-target-share-identity ()
   (emacs-agent-document-test-with-file "one\n"
     (let* ((direct (emacs-agent-document-test-direct-target runtime path))

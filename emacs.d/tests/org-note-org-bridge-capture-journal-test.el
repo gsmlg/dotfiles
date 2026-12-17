@@ -194,7 +194,7 @@
                          (path . "inbox.org") (source . "* Existing\n")
                          (revision . 4) (archived_at . nil))))
                     ((symbol-function 'org-note-operation-lease-proofs)
-                     (lambda (_document) (make-hash-table :test #'equal)))
+                     (lambda (_workspace-id _document) (make-hash-table :test #'equal)))
                     ((symbol-function 'org-note-client-new-operation-id)
                      (lambda () "op-1"))
                     ((symbol-function 'org-note-operation--dispatch-frozen)

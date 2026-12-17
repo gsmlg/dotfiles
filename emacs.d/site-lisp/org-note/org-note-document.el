@@ -201,6 +201,7 @@ Return RESPONSE when its required document metadata is valid."
 
 (defun org-note-document-open (workspace-id document-id)
   "Open DOCUMENT-ID in WORKSPACE-ID in an editable Org Note buffer."
+  (interactive (list (read-string "Workspace ID: ") (read-string "Document ID: ")))
   (unless (and (org-note-document--non-empty-string-p workspace-id)
                (org-note-document--non-empty-string-p document-id))
     (user-error "Org Note document identifiers must be non-empty strings"))
@@ -438,7 +439,8 @@ An unsuccessful fetch or validation leaves the existing conflict cache intact."
                      org-note-document-path
                      source
                      org-note-document-revision
-                     (org-note-operation-lease-proofs org-note-document-id)))
+                     (org-note-operation-lease-proofs
+                      org-note-document-workspace-id org-note-document-id)))
                    (new-revision
                     (org-note-document--response-revision
                      response org-note-document-id)))

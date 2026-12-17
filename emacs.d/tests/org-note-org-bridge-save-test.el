@@ -44,7 +44,7 @@
                      (lambda (&rest _)
                        (ert-fail "legacy PUT path was called")))
                     ((symbol-function 'org-note-operation-lease-proofs)
-                     (lambda (_) nil))
+                     (lambda (_workspace-id _) nil))
                     ((symbol-function 'org-note-client-new-operation-id)
                      (lambda () "save-operation-1"))
                     ((symbol-function
@@ -90,7 +90,7 @@
   "A validated save keeps later synchronous edits modified."
   (gsmlg-org-note-org-save-test--with-buffer
     (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-               (lambda (_) nil))
+               (lambda (_workspace-id _) nil))
               ((symbol-function 'org-note-operation--dispatch-frozen)
                (lambda (_)
                  (goto-char (point-max))
@@ -108,7 +108,7 @@
   (gsmlg-org-note-org-save-test--with-buffer
     (let (first-frozen replay-frozen)
       (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                 (lambda (_) nil))
+                 (lambda (_workspace-id _) nil))
                 ((symbol-function 'org-note-operation--dispatch-frozen)
                  (lambda (frozen)
                    (setq first-frozen frozen)
@@ -127,7 +127,7 @@
                        (alist-get 'state
                                   (gsmlg-org-note-org--noncapture-marker-read file))))
         (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                   (lambda (_) (ert-fail "a blocked save requested new proofs")))
+                   (lambda (_workspace-id _) (ert-fail "a blocked save requested new proofs")))
                   ((symbol-function 'org-note-operation--dispatch-frozen)
                    (lambda (_) (ert-fail "a blocked save dispatched"))))
           (should-error
@@ -151,7 +151,7 @@
               (document_id . "document-1")
               (operation_id . "recovered-op")))))
       (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                 (lambda (_) nil))
+                 (lambda (_workspace-id _) nil))
                 ((symbol-function 'org-note-operation--dispatch-frozen)
                  (lambda (_) (ert-fail "recovered save dispatched"))))
         (should-error
@@ -162,7 +162,7 @@
   "A source change before dispatch cancels the prepared save marker."
   (gsmlg-org-note-org-save-test--with-buffer
     (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-               (lambda (_)
+               (lambda (_workspace-id _)
                  (goto-char (point-max))
                  (insert "before dispatch\n")
                  nil))
@@ -183,7 +183,7 @@
   "A stale-revision refusal preserves local state and removes its marker."
   (gsmlg-org-note-org-save-test--with-buffer
     (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-               (lambda (_) nil))
+               (lambda (_workspace-id _) nil))
               ((symbol-function 'org-note-operation--dispatch-frozen)
                (lambda (_)
                  (signal 'org-note-http-error
@@ -210,7 +210,7 @@
           (delete-calls 0)
           (dispatches 0))
       (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                 (lambda (_) nil))
+                 (lambda (_workspace-id _) nil))
                 ((symbol-function 'org-note-operation--dispatch-frozen)
                  (lambda (_)
                    (setq dispatches (1+ dispatches))

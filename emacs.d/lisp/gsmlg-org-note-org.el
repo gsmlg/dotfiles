@@ -62,7 +62,7 @@
                   "org-note-operation"
                   (registered-lease context workspace-id item-id))
 (declare-function org-note-operation-lease-proofs "org-note-operation"
-                  (document-id))
+                  (workspace-id document-id))
 (declare-function org-note-operation-claim "org-note-operation"
                   (workspace-id item-id document-id expected-revision kind &rest args))
 (declare-function org-note-operation-register-claim "org-note-operation"
@@ -94,8 +94,8 @@
 (declare-function org-note-document-archive "org-note" (&rest args))
 (declare-function org-note--document-lifecycle-context "org-note" ())
 (declare-function org-note--document-lifecycle-from-context "org-note" ())
-(defvar org-note-document-archive-prompt)
-(defvar org-note-document-archive-unsaved-prompt)
+(declare-function org-note--lifecycle-document-buffer "org-note" (context))
+(declare-function org-note--confirm-document-archive "org-note" (context))
 (declare-function org-note-document--save-remote "org-note-document" (&rest args))
 (declare-function org-note-configure-agenda-workspaces "org-note" ())
 (declare-function org-note-validation-page-cursor "org-note-validation"
@@ -218,7 +218,11 @@ When non-nil, it must match `org-note-endpoint' before Capture can mutate."
                         gsmlg-org-note-org-reservation-ownerless-grace))
                 (user-error "Org Note Capture reservation owner is being published")
               (user-error "Org Note Capture reservation is busy")))))
-      (make-directory directory t)
+      (gsmlg-ensure-parent-directory directory)
+      (condition-case nil
+          (make-directory directory)
+        (file-already-exists
+         (user-error "Org Note Capture reservation is busy")))
       (set-file-modes directory #o700)
       (let ((owner `((hostname . ,(system-name))
                      (pid . ,(emacs-pid))
@@ -1120,7 +1124,7 @@ May be the last-good snapshot or an endpoint-keyed empty feed.")
 
 (defun gsmlg-org-note-org--document-save-marker (record state)
   "Return the durable save marker for RECORD in lifecycle STATE."
-  (list :operation-kind "document-put" :purpose "save"
+  (list :operation-kind "document-put" :purpose (or (plist-get record :purpose) "save")
         :state state
         :operation-id (plist-get record :operation-id)
         :endpoint (plist-get (plist-get record :frozen) :endpoint)
@@ -1257,7 +1261,7 @@ May be the last-good snapshot or an endpoint-keyed empty feed.")
      org-note-document-id))
   (gsmlg-org-note-org--noncapture-blocked-p
    (org-note-validation-canonical-endpoint org-note-endpoint)
-   org-note-document-id)
+   org-note-document-id org-note-document-workspace-id)
   (let* ((workspace-id org-note-document-workspace-id)
          (document-id org-note-document-id)
          (path org-note-document-path)
@@ -1265,7 +1269,7 @@ May be the last-good snapshot or an endpoint-keyed empty feed.")
          (origin-source (org-note-document--source))
          (origin-tick (buffer-modified-tick))
          (operation-id (org-note-client-new-operation-id))
-         (lease-proofs (org-note-operation-lease-proofs document-id))
+         (lease-proofs (org-note-operation-lease-proofs workspace-id document-id))
          (typed
           (list :method "PUT"
                 :route (format "/api/org/documents/%s"
@@ -1378,9 +1382,11 @@ May be the last-good snapshot or an endpoint-keyed empty feed.")
   "Return the private non-Capture marker directory.
 
 When CREATE is non-nil, create the directory if needed."
-  (let ((dir (file-name-as-directory
-              (expand-file-name "noncapture/"
-                                (gsmlg-state-file "org-note/mutation-recovery/")))))
+  (let ((dir (expand-file-name
+              "noncapture/"
+              (if create
+                  (gsmlg-org-note-org--capture-journal-safe-directory t)
+                (gsmlg-org-note-org--capture-journal-directory)))))
     (when create
       (make-directory dir t)
       (set-file-modes dir #o700))
@@ -1454,7 +1460,12 @@ When CREATE is non-nil, create the parent directory if needed."
 (defun gsmlg-org-note-org--noncapture-marker-delete (operation-id)
   "Delete marker OPERATION-ID after successful local completion."
   (let ((file (gsmlg-org-note-org--noncapture-marker-file operation-id)))
-    (when (file-exists-p file) (delete-file file))))
+    (when (file-exists-p file) (delete-file file)))
+  (unless (eq (car gsmlg-org-note-org--noncapture-recovery-required) :blocked)
+    (setq gsmlg-org-note-org--noncapture-recovery-required
+          (cl-remove operation-id gsmlg-org-note-org--noncapture-recovery-required
+                     :key (lambda (marker) (alist-get 'operation_id marker))
+                     :test #'equal))))
 
 (defun gsmlg-org-note-org--noncapture-marker-read (file)
   "Read and validate FILE, returning its marker body or quarantining it."
@@ -1468,8 +1479,8 @@ When CREATE is non-nil, create the parent directory if needed."
     (let* ((body (and record (alist-get 'body record)))
            (valid (and record (file-regular-p file)
                        (zerop (logand (file-modes file) #o077))
-                       (= (alist-get 'schema_version record)
-                          gsmlg-org-note-org--noncapture-marker-schema-version)
+                       (equal (alist-get 'schema_version record)
+                              gsmlg-org-note-org--noncapture-marker-schema-version)
                        (equal (alist-get 'checksum record)
                               (secure-hash 'sha256
                                            (gsmlg-org-note-org--noncapture-marker-json body)))
@@ -1482,28 +1493,25 @@ When CREATE is non-nil, create the parent directory if needed."
 
 (defun gsmlg-org-note-org-check-noncapture-recovery ()
   "Scan local non-Capture markers without network access and block mutations."
-  (setq gsmlg-org-note-org--noncapture-recovery-required nil)
-  (let ((dir (gsmlg-org-note-org--noncapture-marker-directory)))
-    (when (file-directory-p dir)
-      (dolist (file (directory-files dir t "\\`[^.]\\+\\.json\\'"))
+  (setq gsmlg-org-note-org--noncapture-recovery-required
         (condition-case err
-            (push (gsmlg-org-note-org--noncapture-marker-read file)
-                  gsmlg-org-note-org--noncapture-recovery-required)
-          (error
-           (setq gsmlg-org-note-org--noncapture-recovery-required
-                 (list :blocked (error-message-string err)))))
-        ))
-      (when (and (file-directory-p dir)
-                 (directory-files dir t "\\.quarantine\\'" t))
-        (setq gsmlg-org-note-org--noncapture-recovery-required
-              (list :blocked "Org Note mutation recovery quarantine requires inspection"))))
-  gsmlg-org-note-org--noncapture-recovery-required)
+            (let ((dir (gsmlg-org-note-org--noncapture-marker-directory)))
+              (when (file-directory-p dir)
+                (when (directory-files dir nil "\\.quarantine\\'" t)
+                  (user-error "Org Note mutation recovery quarantine requires inspection"))
+                (mapcar #'gsmlg-org-note-org--noncapture-marker-read
+                        (directory-files dir t "\\`[^.].*\\.json\\'"))))
+          (error (list :blocked (error-message-string err))))))
 
-(defun gsmlg-org-note-org--noncapture-blocked-p (endpoint resource)
-  "Signal when unresolved marker for ENDPOINT and RESOURCE blocks mutation."
+(defun gsmlg-org-note-org--noncapture-blocked-p (endpoint resource &optional workspace-id)
+  "Signal for an unresolved marker on ENDPOINT and RESOURCE in WORKSPACE-ID."
+  (when (eq (car gsmlg-org-note-org--noncapture-recovery-required) :blocked)
+    (user-error "%s" (cadr gsmlg-org-note-org--noncapture-recovery-required)))
   (dolist (marker gsmlg-org-note-org--noncapture-recovery-required)
     (when (and (listp marker)
                (equal endpoint (alist-get 'endpoint marker))
+               (or (not workspace-id) (not (alist-get 'workspace_id marker))
+                   (equal workspace-id (alist-get 'workspace_id marker)))
                (or (equal resource (alist-get 'document_id marker))
                    (equal resource (alist-get 'item_id marker))))
       (user-error "Org Note mutation recovery required for %s"
@@ -1787,9 +1795,7 @@ When CREATE is non-nil, create the parent directory if needed."
       (user-error "Org Note document archive requires document context"))
     (pcase-let* ((`(,workspace-id ,document-id ,path ,expected ,_archived
                     ,source-buffer) context)
-                 (document-buffer
-                  (and (derived-mode-p 'org-note-document-mode)
-                       (current-buffer)))
+                 (document-buffer (org-note--lifecycle-document-buffer context))
                  (list-buffer
                   (if (derived-mode-p 'org-note-document-list-mode)
                       source-buffer
@@ -1819,7 +1825,8 @@ When CREATE is non-nil, create the parent directory if needed."
          (dispatched-p nil))
     (when (gethash document-id gsmlg-org-note-org--archive-ambiguities)
       (user-error "Org Note archive for %s is ambiguous; resolve before retrying" document-id))
-    (gsmlg-org-note-org--noncapture-blocked-p (plist-get frozen :endpoint) document-id)
+    (gsmlg-org-note-org--noncapture-blocked-p
+     (plist-get frozen :endpoint) document-id workspace-id)
     (condition-case err
         (progn
           (gsmlg-org-note-org--noncapture-marker-write
@@ -2303,9 +2310,12 @@ Store OPERATION-ID, FROZEN request data, and additional PROPERTIES."
     (unless (and record (plist-get record :frozen))
       (user-error "No replayable Org Note transition for %s/%s"
                   workspace-id item-id))
-    (gsmlg-org-note-org--finish-transition-attempt
-     record
-     (org-note-operation--dispatch-frozen (plist-get record :frozen)))))
+    (let ((result (gsmlg-org-note-org--finish-transition-attempt
+                   record
+                   (org-note-operation--dispatch-frozen (plist-get record :frozen)))))
+      (unless (plist-get result :message)
+        (gsmlg-org-note-org--noncapture-marker-delete (plist-get record :operation-id)))
+      result)))
 
 (defun gsmlg-org-note-org--attempt-identified-transition (target-state origin)
   "Attempt an identified transition to TARGET-STATE from ORIGIN plist.
@@ -2346,10 +2356,12 @@ errors mark the item ambiguous fail-closed and re-signal."
                   :registered-lease registered-lease))
            (committed-p nil)
            response)
+      (gsmlg-org-note-org--noncapture-blocked-p
+       (plist-get frozen :endpoint) item-id workspace-id)
+      (gsmlg-org-note-org--noncapture-blocked-p
+       (plist-get frozen :endpoint) (plist-get record :document-id) workspace-id)
       (puthash (cons workspace-id item-id) frozen
                gsmlg-org-note-org--frozen-transitions)
-      (gsmlg-org-note-org--noncapture-blocked-p
-       (plist-get frozen :endpoint) item-id)
       (gsmlg-org-note-org--noncapture-marker-write
        (list :operation-kind "transition" :purpose "todo"
              :state "prepared" :operation-id operation-id
@@ -2472,8 +2484,12 @@ errors mark the item ambiguous fail-closed and re-signal."
                         org-note-document-base-source proposed)
             (if (= (buffer-modified-tick) (plist-get record :origin-tick))
                 (progn
-                  (erase-buffer)
-                  (insert proposed)
+                  (save-restriction
+                    (widen)
+                    ;; Emacs 30 takes a producer, Emacs 31 accepts the text.
+                    (replace-region-contents
+                     (point-min) (point-max)
+                     (if (>= emacs-major-version 31) proposed (lambda () proposed))))
                   (set-buffer-modified-p nil)
                   (goto-char
                    (min (plist-get record :origin-point) (point-max))))
@@ -2496,14 +2512,14 @@ errors mark the item ambiguous fail-closed and re-signal."
                          gsmlg-org-note-org--document-ambiguities)))
     (unless (and record (plist-get record :frozen))
       (user-error "No replayable Org Note document TODO for %s" document-id))
-    (gsmlg-org-note-org--finish-document-todo-attempt
-     document-id record
-     (org-note-operation--dispatch-frozen (plist-get record :frozen)))))
+    (prog1 (gsmlg-org-note-org--finish-document-todo-attempt
+            document-id record
+            (org-note-operation--dispatch-frozen (plist-get record :frozen)))
+      (gsmlg-org-note-org--noncapture-marker-delete (plist-get record :operation-id)))))
 
-(defun gsmlg-org-note-org--build-todo-transformed-source (arg)
-  "Return buffer source after applying TODO ARG at point in a temp clone."
-  (let ((source (buffer-substring-no-properties (point-min) (point-max)))
-        (pos (point))
+(defun gsmlg-org-note-org--build-todo-transformed-source (arg source)
+  "Apply TODO ARG at the current point in a copy of the full SOURCE."
+  (let ((pos (point))
         (current (org-get-todo-state)))
     (with-temp-buffer
       (org-mode)
@@ -2518,6 +2534,36 @@ errors mark the item ambiguous fail-closed and re-signal."
           (user-error "Already %s" current))
         (org-todo target)
         (buffer-string)))))
+
+(defun gsmlg-org-note-org--dispatch-document-transform (record)
+  "Journal and send a frozen TODO or refile PUT described by RECORD."
+  (let* ((frozen (plist-get record :frozen))
+         (operation-id (plist-get record :operation-id))
+         (document-id (plist-get record :document-id))
+         (workspace-id (plist-get record :workspace-id))
+         (committed-p nil))
+    (gsmlg-org-note-org--noncapture-blocked-p
+     (plist-get frozen :endpoint) document-id workspace-id)
+    (gsmlg-org-note-org--noncapture-marker-write
+     (gsmlg-org-note-org--document-save-marker record "prepared"))
+    (gsmlg-org-note-org--noncapture-marker-write
+     (gsmlg-org-note-org--document-save-marker record "dispatched"))
+    (condition-case err
+        (prog1 (gsmlg-org-note-org--finish-document-todo-attempt
+                document-id record (org-note-operation--dispatch-frozen frozen))
+          (setq committed-p t)
+          (gsmlg-org-note-org--noncapture-marker-delete operation-id))
+      ((quit error)
+       (unless committed-p
+         ;; A refile rejected with HTTP 409 is a definitive non-commit.
+         (if (and (equal (plist-get record :purpose) "refile")
+                  (eq (car err) 'org-note-http-error)
+                  (eq (plist-get (cadr err) :status) 409))
+             (gsmlg-org-note-org--noncapture-marker-delete operation-id)
+           (puthash document-id record gsmlg-org-note-org--document-ambiguities)
+           (gsmlg-org-note-org--noncapture-marker-write
+            (gsmlg-org-note-org--document-save-marker record "ambiguous"))))
+       (signal (car err) (cdr err))))))
 
 (defun gsmlg-org-note-org--attempt-idless-document-todo (arg)
   "Apply TODO ARG via frozen document PUT for an id-less heading."
@@ -2539,16 +2585,17 @@ errors mark the item ambiguous fail-closed and re-signal."
     (user-error
      "Org Note document PUT for %s is ambiguous; resolve before retrying"
      org-note-document-id))
-  (let* ((origin-source (buffer-substring-no-properties (point-min) (point-max)))
+  (let* ((origin-source (org-note-document--source))
          (origin-tick (buffer-modified-tick))
          (origin-point (point))
          (workspace-id org-note-document-workspace-id)
          (document-id org-note-document-id)
          (document-path org-note-document-path)
          (expected-revision org-note-document-revision)
-         (proposed (gsmlg-org-note-org--build-todo-transformed-source arg))
+         (proposed (gsmlg-org-note-org--build-todo-transformed-source
+                    arg origin-source))
          (operation-id (org-note-client-new-operation-id))
-         (lease-proofs (org-note-operation-lease-proofs document-id))
+         (lease-proofs (org-note-operation-lease-proofs workspace-id document-id))
          (typed
           (list :method "PUT"
                 :route (format "/api/org/documents/%s"
@@ -2574,66 +2621,15 @@ errors mark the item ambiguous fail-closed and re-signal."
                        "Org Note document PUT did not advance revision"))))))
          (frozen (org-note-operation--freeze-request typed))
          (record
-          (list :operation-id operation-id :frozen frozen
+          (list :operation-id operation-id :frozen frozen :purpose "todo"
+                :workspace-id workspace-id :document-id document-id
+                :path document-path :created-at (float-time)
                 :buffer (current-buffer) :origin-tick origin-tick
                 :origin-point origin-point :origin-source origin-source
-                :proposed-source proposed :expected-revision expected-revision))
-         (dispatched-p nil)
-         (committed-p nil)
-         response)
+                :proposed-source proposed :expected-revision expected-revision)))
     (when (equal proposed origin-source)
       (user-error "Already %s" (or (org-get-todo-state) "")))
-    (gsmlg-org-note-org--noncapture-blocked-p
-     (plist-get frozen :endpoint) document-id)
-    (gsmlg-org-note-org--noncapture-marker-write
-     (list :operation-kind "document-put" :purpose "todo"
-           :state "prepared" :operation-id operation-id
-           :endpoint (plist-get frozen :endpoint)
-           :workspace-id workspace-id :document-id document-id
-           :path document-path :expected-revision expected-revision
-           :source-digest (secure-hash 'sha256 origin-source)
-           :proposed-digest (secure-hash 'sha256 proposed)
-           :created-at (float-time)))
-    (condition-case err
-        (progn
-          (setq dispatched-p t)
-          (gsmlg-org-note-org--noncapture-marker-write
-           (list :operation-kind "document-put" :purpose "todo"
-                 :state "dispatched" :operation-id operation-id
-                 :endpoint (plist-get frozen :endpoint)
-                 :workspace-id workspace-id :document-id document-id
-                 :path document-path :expected-revision expected-revision
-                 :source-digest (secure-hash 'sha256 origin-source)
-                 :proposed-digest (secure-hash 'sha256 proposed)
-                 :created-at (float-time)))
-          (setq response (org-note-operation--dispatch-frozen frozen))
-          (prog1
-              (gsmlg-org-note-org--finish-document-todo-attempt
-               document-id record response)
-            (setq committed-p t)
-            (gsmlg-org-note-org--noncapture-marker-delete operation-id)))
-      ((quit error)
-       (cond
-        (committed-p
-         ;; Post-commit UI/recovery failure: keep confirmed metadata.
-         nil)
-        (dispatched-p
-         ;; Post-dispatch non-validated outcome is ambiguous; never pretend
-         ;; the mutation did not happen by restoring prior revision/base.
-         (puthash document-id record
-                  gsmlg-org-note-org--document-ambiguities)
-         (gsmlg-org-note-org--noncapture-marker-write
-          (list :operation-kind "document-put" :purpose "todo"
-                :state "ambiguous" :operation-id operation-id
-                :endpoint (plist-get frozen :endpoint)
-                :workspace-id workspace-id :document-id document-id
-                :path document-path :expected-revision expected-revision
-                :source-digest (secure-hash 'sha256 origin-source)
-                :proposed-digest (secure-hash 'sha256 proposed)
-                :created-at (float-time))))
-        ;; Pre-dispatch: leave buffer metadata unchanged.
-        )
-       (signal (car err) (cdr err))))))
+    (gsmlg-org-note-org--dispatch-document-transform record)))
 
 (defun gsmlg-org-note-org--around-todo (orig &rest args)
   "Call ORIG with ARGS or bridge `org-todo' to an Org Note mutation."
@@ -2737,7 +2733,7 @@ errors mark the item ambiguous fail-closed and re-signal."
              (target-pos (cdr (assoc selected choices))))
         (unless target-pos
           (user-error "Org Note refile target is invalid"))
-        (let* ((origin-source (buffer-substring-no-properties (point-min) (point-max)))
+        (let* ((origin-source (org-note-document--source))
                (origin-tick (buffer-modified-tick))
                (origin-point (point))
                (document-id org-note-document-id)
@@ -2770,7 +2766,8 @@ errors mark the item ambiguous fail-closed and re-signal."
                                      (source . ,proposed)
                                      (expected_revision . ,expected-revision)
                                      (lease_proofs . ,(or
-                                                      (org-note-operation-lease-proofs document-id)
+                                                      (org-note-operation-lease-proofs
+                                                       workspace-id document-id)
                                                       (org-note-client-empty-object))))
                                    operation-id)
                             :response-validator
@@ -2781,27 +2778,16 @@ errors mark the item ambiguous fail-closed and re-signal."
                                 (unless (> revision expected-revision)
                                   (user-error "Org Note refile PUT did not advance revision"))))))
                (frozen (org-note-operation--freeze-request typed))
-               (record (list :operation-id operation-id :frozen frozen
+               (record (list :operation-id operation-id :frozen frozen :purpose "refile"
+                             :workspace-id workspace-id :document-id document-id
+                             :path org-note-document-path :created-at (float-time)
                              :buffer (current-buffer) :origin-tick origin-tick
                              :origin-point origin-point :origin-source origin-source
-                             :proposed-source proposed :expected-revision expected-revision))
-               response)
+                             :proposed-source proposed :expected-revision expected-revision)))
           (when (gethash document-id gsmlg-org-note-org--document-ambiguities)
             (user-error "Org Note refile for %s is ambiguous; resolve before retrying" document-id))
-          (condition-case err
-              (progn
-                (setq response (org-note-operation--dispatch-frozen frozen))
-                (gsmlg-org-note-org--finish-document-todo-attempt document-id record response)
-                (message "Org Note refile committed"))
-            ((quit error)
-             ;; A validated HTTP 409 is definitive non-commit.  Do not retain
-             ;; a replay record for it; only transport/ambiguous failures may
-             ;; be retried with the frozen wire envelope.
-             (if (and (eq (car err) 'org-note-http-error)
-                      (= (or (plist-get (cadr err) :status) 0) 409))
-                 (remhash document-id gsmlg-org-note-org--document-ambiguities)
-               (puthash document-id record gsmlg-org-note-org--document-ambiguities))
-             (signal (car err) (cdr err)))))))))
+          (gsmlg-org-note-org--dispatch-document-transform record)
+          (message "Org Note refile committed"))))))
 
 (defun gsmlg-org-note-org--legacy-native-clock-p ()
   "Return non-nil when a native Org clock is already active."
@@ -3026,13 +3012,7 @@ errors mark the item ambiguous fail-closed and re-signal."
     (unless gsmlg-org-note-org--activated
       (gsmlg-org-note-org-activate))
     (let ((context (org-note--document-lifecycle-context)))
-      (unless (y-or-n-p
-               (concat org-note-document-archive-prompt (nth 2 context)))
-        (user-error "Org Note archive cancelled"))
-      (when (and (derived-mode-p 'org-note-document-mode)
-                 (buffer-modified-p)
-                 (not (y-or-n-p org-note-document-archive-unsaved-prompt)))
-        (user-error "Org Note archive cancelled"))
+      (org-note--confirm-document-archive context)
       (gsmlg-org-note-org--archive-document context))))
 
 (defun gsmlg-org-note-org--around-agenda-archive-with (orig &rest args)
@@ -3419,7 +3399,7 @@ journaling, and replay recovery are layered on in later slices."
             (remote-source (if document (plist-get document :source) ""))
             (revision (and document (plist-get document :revision)))
             (proofs (and document
-                         (org-note-operation-lease-proofs document-id))))
+                         (org-note-operation-lease-proofs workspace-id document-id))))
          (when (and pending-create
                     (or (null path) (string-empty-p path)))
            (user-error "Org Note Capture document path is not configured"))
@@ -3473,6 +3453,8 @@ journaling, and replay recovery are layered on in later slices."
                        :digest (secure-hash 'sha256 capture-source)
                        :tick capture-tick
                        :created-at (floor (* 1000 (float-time))))))
+           (gsmlg-org-note-org--noncapture-blocked-p
+            (plist-get frozen :endpoint) document-id workspace-id)
            (setq gsmlg-org-note-org--capture-attempt attempt)
            (gsmlg-org-note-org--capture-journal-write attempt)
            (setq attempt (plist-put attempt :state 'dispatched)

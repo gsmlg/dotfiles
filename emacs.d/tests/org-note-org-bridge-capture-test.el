@@ -50,6 +50,29 @@
       (should-error (gsmlg-org-note-org--capture-reservation-acquire)
                     :type 'user-error))))
 
+(ert-deftest gsmlg-org-note-capture-reservation-rejects-concurrent-owner ()
+  "A competing creator must keep ownership between check and mkdir."
+  (let* ((gsmlg-state-directory (make-temp-file "gsmlg-capture-lock-" t))
+         (gsmlg-org-note-org--capture-reservation nil)
+         (directory (directory-file-name
+                     (gsmlg-org-note-org--capture-reservation-directory)))
+         (owner-file (expand-file-name "owner.json" directory))
+         (mkdir (symbol-function 'make-directory)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'make-directory)
+                   (lambda (path &optional parents)
+                     (when (equal path directory)
+                       (funcall mkdir directory t)
+                       (with-temp-file owner-file (insert "{\"nonce\":\"other\"}")))
+                     (funcall mkdir path parents))))
+          (should-error (gsmlg-org-note-org--capture-reservation-acquire)
+                        :type 'user-error)
+          (should-not gsmlg-org-note-org--capture-reservation)
+          (with-temp-buffer
+            (insert-file-contents owner-file)
+            (should (equal (buffer-string) "{\"nonce\":\"other\"}"))))
+      (delete-directory gsmlg-state-directory t))))
+
 (ert-deftest gsmlg-org-note-capture-reservation-release-checks-nonce ()
   "A changed owner nonce prevents release of another reservation."
   (let* ((root (make-temp-file "gsmlg-capture-lock-" t))
@@ -87,7 +110,7 @@
                   ((symbol-function 'org-id-uuid)
                    (lambda () "new-doc-1"))
                   ((symbol-function 'org-note-operation-lease-proofs)
-                   (lambda (_id) (make-hash-table :test #'equal)))
+                   (lambda (_workspace-id _id) (make-hash-table :test #'equal)))
                   ((symbol-function 'org-note-client-new-operation-id)
                    (lambda () "create-op-1"))
                   ((symbol-function 'org-note-operation--dispatch-frozen)
@@ -109,7 +132,7 @@
     (cl-letf (((symbol-function 'org-note-operation-get-document)
                (lambda (&rest _args) (gsmlg-org-note-capture-test--document)))
               ((symbol-function 'org-note-operation-lease-proofs)
-               (lambda (_id) (make-hash-table :test #'equal)))
+               (lambda (_workspace-id _id) (make-hash-table :test #'equal)))
               ((symbol-function 'org-note-client-new-operation-id)
                (lambda () "conflict-op-1"))
               ((symbol-function 'org-note-operation--dispatch-frozen)
@@ -147,7 +170,7 @@
   `(cl-letf (((symbol-function 'org-note-operation-get-document)
               (lambda (_workspace _document) ,document))
              ((symbol-function 'org-note-operation-lease-proofs)
-              (lambda (_document) (make-hash-table :test #'equal)))
+              (lambda (_workspace-id _document) (make-hash-table :test #'equal)))
              ((symbol-function 'org-note-client-new-operation-id)
               (lambda () "capture-op-1"))
              ((symbol-function 'org-note-operation--dispatch-frozen)
@@ -200,6 +223,19 @@
           (kill-buffer staging))
         (set-buffer origin)))))
 
+(ert-deftest gsmlg-org-note-capture-respects-document-recovery-block ()
+  "Capture must leave documents with unresolved writes alone."
+  (let ((gsmlg-org-note-org--noncapture-recovery-required
+         '(((endpoint . "https://agent-note.gsmlg.net") (workspace_id . "ws-1")
+            (document_id . "doc-1") (operation_id . "pending")))))
+    (gsmlg-org-note-capture-test--with-target
+      (cl-letf (((symbol-function 'org-note-operation-get-document)
+                 (lambda (&rest _) (gsmlg-org-note-capture-test--document)))
+                ((symbol-function 'org-note-operation--dispatch-frozen)
+                 (lambda (_) (ert-fail "Blocked Capture dispatched"))))
+        (should-error (gsmlg-org-note-org-capture-before-finalize)
+                      :type 'user-error)))))
+
 (ert-deftest gsmlg-org-note-capture-put-freezes-complete-request-once ()
   "Existing-target Capture freezes one identified revision-bound PUT."
   (let ((dispatches nil)
@@ -209,7 +245,7 @@
                  (lambda (_workspace _document)
                    (gsmlg-org-note-capture-test--document)))
                 ((symbol-function 'org-note-operation-lease-proofs)
-                 (lambda (_document) (make-hash-table :test #'equal)))
+                 (lambda (_workspace-id _document) (make-hash-table :test #'equal)))
                 ((symbol-function 'org-note-client-new-operation-id)
                  (lambda ()
                    (cl-incf operation-id-calls)
@@ -278,7 +314,7 @@
                  (lambda (_workspace _document)
                    (gsmlg-org-note-capture-test--document)))
                 ((symbol-function 'org-note-operation-lease-proofs)
-                 (lambda (_document) proofs))
+                 (lambda (_workspace-id _document) proofs))
                 ((symbol-function 'org-note-operation--freeze-request)
                  (lambda (_typed) (cl-incf freezes)))
                 ((symbol-function 'org-note-operation--dispatch-frozen)
@@ -334,7 +370,7 @@
                  (lambda (_workspace _document)
                    (gsmlg-org-note-capture-test--document)))
                 ((symbol-function 'org-note-operation-lease-proofs)
-                 (lambda (_document) (make-hash-table :test #'equal)))
+                 (lambda (_workspace-id _document) (make-hash-table :test #'equal)))
                 ((symbol-function 'org-note-client-new-operation-id)
                  (lambda ()
                    (cl-incf operation-id-calls)

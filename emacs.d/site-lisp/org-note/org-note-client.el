@@ -333,7 +333,11 @@ response has an empty body, in which case both are nil."
                (let (result request-error)
                  (unwind-protect
                      (condition-case err
-                         (if (plist-get status :error)
+                         ;; url-retrieve also sets :error for HTTP responses.
+                         (if (and (plist-get status :error)
+                                  (not (and (integerp url-http-response-status)
+                                            (>= url-http-response-status 400)
+                                            url-http-end-of-headers)))
                              (setq request-error
                                    (list 'org-note-transport-error
                                          (org-note-client--transport-error)))

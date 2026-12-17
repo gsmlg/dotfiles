@@ -264,6 +264,34 @@
             (kill-buffer buffer))))
       (delete-directory state-directory t))))
 
+(ert-deftest gsmlg-org-note-org-archive-list-protects-open-draft ()
+  "Confirm and guard the open document when archiving from a list."
+  (gsmlg-org-note-org-archive-test--with-document
+    (insert "draft\n")
+    (let ((document (current-buffer)) (prompts 0) guarded closed)
+      (with-temp-buffer
+        (org-note-document-list-mode)
+        (setq-local org-note--browser-workspace-id "workspace-1")
+        (cl-letf (((symbol-function 'org-note--current-row)
+                   (lambda () '((id . "document-1") (path . "notes/one.org")
+                                (revision . 4) (archived_at . nil))))
+                  ((symbol-function 'y-or-n-p) (lambda (_) (cl-incf prompts)))
+                  ((symbol-function 'org-note-operation--dispatch-frozen)
+                   (lambda (_)
+                     (setq guarded (buffer-local-value 'buffer-read-only document))
+                     '((revision . 5))))
+                  ((symbol-function 'org-note-operation-list-documents)
+                   (lambda (&rest _)
+                     '((documents . (((id . "document-1") (path . "notes/one.org")
+                                      (revision . 5) (archived_at . 1)))))))
+                  ((symbol-function 'org-note--refresh-document-list-buffer) #'ignore)
+                  ((symbol-function 'org-note-document--kill-buffer-safely)
+                   (lambda () (setq closed (current-buffer)))))
+          (gsmlg-org-note-org--around-document-archive #'ignore)
+          (should (= prompts 2))
+          (should guarded)
+          (should (eq closed document)))))))
+
 (ert-deftest gsmlg-org-note-org-document-archive-confirms-unsaved-draft ()
   "Explicit document archive retains the native two-confirmation contract."
   (gsmlg-org-note-org-archive-test--with-document

@@ -64,6 +64,17 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
       (when (buffer-live-p buffer)
         (kill-buffer buffer)))))
 
+(ert-deftest org-note-document-open-reads-both-identifiers-interactively ()
+  (let ((ids (list "workspace-a" "document-a"))
+        (buffer (org-note-document-test--buffer "draft")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop ids)))
+                  ((symbol-function 'org-note-operation-get-document)
+                   (lambda (&rest _) (ert-fail "Expected the open document"))))
+          (should (eq (call-interactively #'org-note-document-open) buffer))
+          (should-not ids))
+      (kill-buffer buffer))))
+
 (ert-deftest org-note-document-open-reuses-an-exact-document-buffer ()
   "Opening an already-live workspace/document pair does not fetch again."
   (let ((calls 0)
@@ -186,7 +197,8 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
                 (maximum (point-max))
                 (proofs (make-hash-table :test #'equal)))
             (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                       (lambda (document-id)
+                       (lambda (workspace-id document-id)
+                         (should (equal workspace-id "workspace-a"))
                          (should (equal document-id "document-a"))
                          proofs))
                       ((symbol-function 'org-note-operation-put-document)
@@ -207,6 +219,31 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
             (should (= (point-max) maximum))))
       (kill-buffer buffer))))
 
+(ert-deftest org-note-document-save-sends-only-its-workspaces-lease-proofs ()
+  (let ((org-note-operation--leases (make-hash-table :test #'equal))
+        (buffer (org-note-document-test--buffer "draft"))
+        body)
+    (unwind-protect
+        (with-current-buffer buffer
+          (dolist (workspace '("workspace-a" "workspace-b"))
+            (org-note-operation-register-claim
+             workspace (concat "item-" workspace) "document-a" "execution"
+             (list (cons 'lease_id (concat "lease-" workspace))
+                   (cons 'fencing_token (concat "token-" workspace))
+                   (cons 'expires_at (+ (float-time) 300)))))
+          (cl-letf (((symbol-function 'org-note-client-request-raw)
+                     (lambda (&rest args)
+                       (setq body (json-parse-string (plist-get args :body)))
+                       '((document_revisions . (("document-a" . 2)))))))
+            (org-note-document-save))
+          (should (equal (gethash "workspace_id" body) "workspace-a"))
+          (should (equal (hash-table-keys (gethash "lease_proofs" body))
+                         '("item-workspace-a"))))
+      (dolist (workspace '("workspace-a" "workspace-b"))
+        (org-note-operation-forget-lease
+         workspace (concat "item-" workspace) "execution"))
+      (kill-buffer buffer))))
+
 (ert-deftest org-note-document-save-accepts-a-hash-table-revision-map ()
   "Saving accepts JSON objects decoded as hash tables with symbol keys."
   (let ((buffer (org-note-document-test--buffer "body"))
@@ -216,7 +253,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
           (puthash 'document-a 2 revisions)
           (with-current-buffer buffer
             (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                       (lambda (_document-id) nil))
+                       (lambda (_workspace-id _document-id) nil))
                       ((symbol-function 'org-note-operation-put-document)
                        (lambda (&rest _arguments)
                          `((document_revisions . ,revisions)))))
@@ -245,7 +282,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
     (unwind-protect
         (with-current-buffer buffer
           (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                     (lambda (_document-id) nil))
+                     (lambda (_workspace-id _document-id) nil))
                     ((symbol-function 'org-note-operation-put-document)
                      (lambda (&rest _arguments) '((document_revisions . nil)))))
             (should-error (org-note-document-save)
@@ -268,7 +305,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
                 (minimum (point-min))
                 (maximum (point-max)))
             (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                       (lambda (_document-id) nil))
+                       (lambda (_workspace-id _document-id) nil))
                       ((symbol-function 'org-note-operation-put-document)
                        (lambda (&rest _arguments)
                          (signal 'org-note-error '("operation failed")))))
@@ -296,7 +333,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
                 (calls 0)
                 (original (symbol-function 'set-buffer-modified-p)))
             (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                       (lambda (_document-id) nil))
+                       (lambda (_workspace-id _document-id) nil))
                       ((symbol-function 'org-note-operation-put-document)
                        (lambda (&rest _arguments)
                          '((document_revisions
@@ -371,7 +408,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
             (add-hook 'after-save-hook
                       (lambda () (push 'after events)) t t)
             (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                       (lambda (_document-id) nil))
+                       (lambda (_workspace-id _document-id) nil))
                       ((symbol-function 'org-note-operation-put-document)
                        (lambda (&rest _arguments)
                          (setq calls (1+ calls))
@@ -408,7 +445,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
       (unwind-protect
           (with-current-buffer buffer
             (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                       (lambda (_document-id) nil))
+                       (lambda (_workspace-id _document-id) nil))
                       ((symbol-function 'org-note-operation-put-document)
                        (lambda (&rest _arguments)
                          (goto-char (point-max))
@@ -460,7 +497,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
     (unwind-protect
         (with-current-buffer buffer
           (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                     (lambda (_document-id) nil))
+                     (lambda (_workspace-id _document-id) nil))
                     ((symbol-function 'org-note-operation-put-document)
                      (lambda (&rest _arguments)
                        (goto-char (point-max))
@@ -482,7 +519,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
         (with-current-buffer buffer
           (set-buffer-modified-p nil)
           (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                     (lambda (_document-id) nil))
+                     (lambda (_workspace-id _document-id) nil))
                     ((symbol-function 'org-note-operation-put-document)
                      (lambda (&rest _arguments)
                        (goto-char (point-max))
@@ -503,7 +540,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
     (unwind-protect
         (with-current-buffer buffer
           (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                     (lambda (_document-id) nil))
+                     (lambda (_workspace-id _document-id) nil))
                     ((symbol-function 'org-note-operation-put-document)
                      (lambda (&rest _arguments)
                        '((document_revisions
@@ -633,7 +670,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
       (unwind-protect
           (with-current-buffer buffer
             (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                       (lambda (_document-id) nil))
+                       (lambda (_workspace-id _document-id) nil))
                       ((symbol-function 'org-note-operation-put-document)
                        (lambda (&rest _arguments)
                          `((document_revisions
@@ -665,7 +702,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
                    "* Remote\n" 2))
             (let (error-data)
               (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                       (lambda (_document-id) nil))
+                       (lambda (_workspace-id _document-id) nil))
                       ((symbol-function 'org-note-operation-put-document)
                        (lambda (&rest _arguments)
                          (setq put-calls (1+ put-calls))
@@ -707,7 +744,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
     (unwind-protect
         (with-current-buffer buffer
           (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                     (lambda (_document-id) nil))
+                     (lambda (_workspace-id _document-id) nil))
                     ((symbol-function 'org-note-operation-put-document)
                      (lambda (&rest _arguments)
                        (signal 'org-note-error '(failed))))
@@ -726,7 +763,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
     (unwind-protect
         (with-current-buffer buffer
           (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                     (lambda (_document-id) nil))
+                     (lambda (_workspace-id _document-id) nil))
                     ((symbol-function 'org-note-operation-put-document)
                      (lambda (&rest _arguments)
                        (signal 'org-note-http-error
@@ -759,7 +796,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
                         "document-a" "workspace-a" "notes/example.org"
                         "remote" 2))
           (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                     (lambda (_document-id) nil))
+                     (lambda (_workspace-id _document-id) nil))
                     ((symbol-function 'org-note-operation-put-document)
                      (lambda (&rest _arguments)
                        (signal 'org-note-http-error
@@ -796,7 +833,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
                   (maximum (point-max)))
               (let (error-data)
                 (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                         (lambda (_document-id) nil))
+                         (lambda (_workspace-id _document-id) nil))
                         ((symbol-function 'org-note-operation-put-document)
                          (lambda (&rest _arguments)
                            (signal 'org-note-http-error
@@ -1076,7 +1113,7 @@ KEEP-KILL-QUERY preserves the mode's query function for kill lifecycle tests."
         (progn
           (with-current-buffer buffer
             (cl-letf (((symbol-function 'org-note-operation-lease-proofs)
-                       (lambda (_document-id) nil))
+                       (lambda (_workspace-id _document-id) nil))
                       ((symbol-function 'org-note-operation-put-document)
                        (lambda (&rest _arguments)
                          (signal 'org-note-http-error

@@ -836,42 +836,61 @@ The returned list is
   (or (org-note--document-lifecycle-from-context)
       (org-note--read-document-lifecycle-identifiers)))
 
+(defun org-note--lifecycle-document-buffer (context)
+  "Return the document buffer for CONTEXT, refusing a revision mismatch."
+  (pcase-let* ((`(,workspace-id ,document-id ,_path ,revision . ,_) context)
+               (buffer (org-note-document--find-buffer workspace-id document-id)))
+    (when (and buffer
+               (not (equal revision (buffer-local-value 'org-note-document-revision
+                                                        buffer))))
+      (user-error "Org Note revisions differ; refresh the list and reconcile the document"))
+    buffer))
+
+(defun org-note--confirm-document-archive (context)
+  "Confirm archiving CONTEXT and return its open document buffer, if any."
+  (let ((buffer (org-note--lifecycle-document-buffer context)))
+    (unless (y-or-n-p (concat org-note-document-archive-prompt (nth 2 context)))
+      (user-error "Org Note archive cancelled"))
+    (when (and buffer (buffer-modified-p buffer)
+               (not (y-or-n-p org-note-document-archive-unsaved-prompt)))
+      (user-error "Org Note archive cancelled"))
+    buffer))
+
 (defun org-note-document-archive ()
   "Archive the current Org Note document."
   (interactive)
-  (pcase-let ((`(,workspace-id ,document-id ,path ,revision ,_archived ,source-buffer)
-               (org-note--document-lifecycle-context)))
-    (unless (y-or-n-p (concat org-note-document-archive-prompt path))
-      (user-error "Org Note archive cancelled"))
-    (when (and (derived-mode-p 'org-note-document-mode)
-               (buffer-modified-p)
-               (not (y-or-n-p org-note-document-archive-unsaved-prompt)))
-      (user-error "Org Note archive cancelled"))
-    (let ((document-buffer
-           (and (derived-mode-p 'org-note-document-mode)
-                (current-buffer)))
-          (list-buffer
-           (if (derived-mode-p 'org-note-document-list-mode)
-               source-buffer
-             (get-buffer (org-note--document-buffer-name workspace-id)))))
-      (org-note-operation-archive-document
-       workspace-id document-id revision)
-      (message "Archived Org Note %s" path)
-      (org-note--refresh-document-list-buffer list-buffer)
-      (when document-buffer
-        (with-current-buffer document-buffer
-          (org-note-document--kill-buffer-safely))))))
+  (pcase-let* ((context (org-note--document-lifecycle-context))
+               (`(,workspace-id ,document-id ,path ,revision ,_archived ,source-buffer)
+                context)
+               (document (org-note--confirm-document-archive context))
+               (tick (and document (buffer-chars-modified-tick document)))
+               (list-buffer
+                (if (derived-mode-p 'org-note-document-list-mode)
+                    source-buffer
+                  (get-buffer (org-note--document-buffer-name workspace-id)))))
+    (org-note-operation-archive-document workspace-id document-id revision)
+    (message "Archived Org Note %s" path)
+    (when-let* ((live (org-note-document--find-buffer workspace-id document-id)))
+      (with-current-buffer live
+        (if (and (eq live document) (equal tick (buffer-chars-modified-tick))
+                 (equal revision org-note-document-revision))
+            (org-note-document--kill-buffer-safely)
+          (setq buffer-read-only t)
+          (message "Org Note archived; newer local edits preserved read-only"))))
+    (org-note--refresh-document-list-buffer list-buffer)))
 
 (defun org-note-document-rename (&optional new-path)
   "Rename the current Org Note document to NEW-PATH."
   (interactive)
-  (pcase-let ((`(,workspace-id ,document-id ,path ,revision ,_archived ,source-buffer)
-               (org-note--document-lifecycle-context)))
+  (pcase-let* ((context (org-note--document-lifecycle-context))
+               (`(,workspace-id ,document-id ,path ,revision ,_archived ,source-buffer)
+                context))
     (setq new-path (or new-path (read-string "New document path: " path)))
     (unless (org-note--new-document-path-p new-path)
       (user-error "Invalid Org Note document path: %s" new-path))
     (when (string= new-path path)
       (user-error "Org Note document path is unchanged"))
+    (org-note--lifecycle-document-buffer context)
     (let ((response
            (org-note-operation-rename-document-path
             workspace-id document-id revision new-path))
@@ -880,10 +899,9 @@ The returned list is
                source-buffer
              (get-buffer (org-note--document-buffer-name workspace-id)))))
       (message "Renamed Org Note %s to %s" path new-path)
-      (when (and (bufferp source-buffer)
-                 (derived-mode-p 'org-note-document-mode)
-                 (eq source-buffer (current-buffer)))
-        (org-note-document--apply-lifecycle-metadata response document-id))
+      (when-let* ((document (org-note--lifecycle-document-buffer context)))
+        (with-current-buffer document
+          (org-note-document--apply-lifecycle-metadata response document-id)))
       (org-note--refresh-document-list-buffer list-buffer))))
 
 (defun org-note-document-restore ()

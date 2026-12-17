@@ -531,6 +531,80 @@ When EMPTY is non-nil, collection sections are empty."
           (should (= refreshes 1)))
       (org-note-test--kill-browser-buffers))))
 
+(defmacro org-note-test--with-listed-draft (buffer &rest body)
+  "Run BODY in a document list with a modified document in BUFFER."
+  (declare (indent 1) (debug (symbolp body)))
+  `(let ((,buffer (generate-new-buffer " *org-note-list-draft*")))
+     (unwind-protect
+         (cl-letf (((symbol-function 'org-note-operation-list-documents)
+                    (lambda (&rest _)
+                      (org-note-test--page
+                       (list (org-note-test--document-row "document-a" "a.org" 1))
+                       nil))))
+           (with-current-buffer ,buffer
+             (org-note-document-mode)
+             (setq-local org-note-document-workspace-id "workspace-a"
+                         org-note-document-id "document-a"
+                         org-note-document-path "a.org"
+                         org-note-document-revision 1)
+             (insert "draft"))
+           (with-current-buffer
+               (save-window-excursion (org-note-documents "workspace-a"))
+             (org-note--goto-row-id "document-a")
+             ,@body))
+       (when (buffer-live-p ,buffer)
+         (with-current-buffer ,buffer (org-note-document--kill-buffer-safely)))
+       (org-note-test--kill-browser-buffers))))
+
+(ert-deftest org-note-document-list-rename-updates-an-open-draft ()
+  (org-note-test--with-listed-draft buffer
+    (cl-letf (((symbol-function 'org-note-operation-rename-document-path)
+               (lambda (&rest _)
+                 '((document_revisions . ((document-a . 2)))
+                   (data . ((path . "b.org")))))))
+      (org-note-document-rename "b.org"))
+    (with-current-buffer buffer
+      (should (equal org-note-document-path "b.org"))
+      (should (= org-note-document-revision 2))
+      (should (equal (buffer-name) "*Org Note: b.org*"))
+      (should (buffer-modified-p))
+      (should (equal (buffer-string) "draft")))))
+
+(ert-deftest org-note-document-list-rejects-mismatched-draft-revision ()
+  (org-note-test--with-listed-draft buffer
+    (with-current-buffer buffer (setq org-note-document-revision 0))
+    (cl-letf (((symbol-function 'org-note-operation-rename-document-path)
+               (lambda (&rest _) (ert-fail "Stale rename dispatched")))
+              ((symbol-function 'org-note-operation-archive-document)
+               (lambda (&rest _) (ert-fail "Stale archive dispatched")))
+              ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+      (should-error (org-note-document-rename "b.org") :type 'user-error)
+      (should-error (org-note-document-archive) :type 'user-error))))
+
+(ert-deftest org-note-document-list-archive-confirms-and-closes-draft ()
+  (org-note-test--with-listed-draft buffer
+    (let ((answers (list t nil t t)) (dispatches 0))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'org-note-operation-archive-document)
+                 (lambda (&rest _) (cl-incf dispatches))))
+        (should-error (org-note-document-archive) :type 'user-error)
+        (should (zerop dispatches))
+        (should (buffer-live-p buffer))
+        (org-note-document-archive)
+        (should (= dispatches 1))
+        (should-not answers)
+        (should-not (buffer-live-p buffer))))))
+
+(ert-deftest org-note-document-list-archive-preserves-concurrent-edits ()
+  (org-note-test--with-listed-draft buffer
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+              ((symbol-function 'org-note-operation-archive-document)
+               (lambda (&rest _) (with-current-buffer buffer (insert " changed")))))
+      (org-note-document-archive))
+    (with-current-buffer buffer
+      (should (equal (buffer-string) "draft changed"))
+      (should buffer-read-only))))
+
 (ert-deftest org-note-document-rename-from-buffer-updates-metadata ()
   (let ((buffer (generate-new-buffer " *org-note-rename-test*"))
         renamed)

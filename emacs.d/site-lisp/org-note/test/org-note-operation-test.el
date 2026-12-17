@@ -381,7 +381,7 @@ STATE defaults to \"ready\".  Document revision defaults to 5."
        (fencing_token . "fence-expired")
        (expires_at . 101.0)))
     (setq org-note-operation-test--now 102.0)
-    (let ((proofs (org-note-operation-lease-proofs "document-1")))
+    (let ((proofs (org-note-operation-lease-proofs "workspace-1" "document-1")))
       (should (hash-table-p proofs))
       (should (eq (hash-table-test proofs) 'equal))
       (should (= (hash-table-count proofs) 1))
@@ -1019,6 +1019,21 @@ STATE defaults to \"ready\".  Document revision defaults to 5."
        nil)
       (should-not
        (org-note-operation-find-lease "workspace-1" "item-1" "review")))))
+
+(ert-deftest org-note-operation-async-heartbeat-drops-http-stale-lease ()
+  (org-note-operation-test--with-lease-state (100.0)
+    (org-note-operation-register-claim
+     "workspace-1" "item-1" "document-1" "execution"
+     '((lease_id . "lease-1") (fencing_token . "fence-1") (expires_at . 200.0)))
+    (cl-letf (((symbol-function 'url-retrieve)
+               (lambda (_url callback &rest _)
+                 (with-current-buffer
+                     (org-note-operation-test--response-buffer
+                      409 "{\"error\":{\"code\":\"stale_lease\"}}")
+                   (funcall callback '(:error (error http 409)))))))
+      (org-note-operation--heartbeat-timer '("workspace-1" "item-1" "execution")))
+    (should-not (org-note-operation-find-lease "workspace-1" "item-1" "execution"))
+    (should (= (length org-note-operation-test--scheduled) 1))))
 
 (ert-deftest org-note-operation-heartbeat-forgets-stale-and-expired-leases ()
   (org-note-operation-test--with-lease-state (100.0)

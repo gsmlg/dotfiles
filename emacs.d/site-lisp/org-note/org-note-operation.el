@@ -431,15 +431,16 @@ Cancel its pending heartbeat timer before removing it from the registry."
       (setf (org-note-operation-lease-timer lease) nil))
     (remhash key org-note-operation--leases)))
 
-(defun org-note-operation-lease-proofs (document-id)
-  "Return active lease proofs for DOCUMENT-ID keyed by item identifier."
+(defun org-note-operation-lease-proofs (workspace-id document-id)
+  "Return active proofs for DOCUMENT-ID in WORKSPACE-ID keyed by item ID."
   (let ((proofs (make-hash-table :test #'equal))
         expired-keys)
     (maphash
      (lambda (key lease)
        (if (<= (org-note-operation-lease-expires-at lease) (float-time))
            (push key expired-keys)
-         (when (equal (org-note-operation-lease-document-id lease) document-id)
+         (when (and (equal (org-note-operation-lease-workspace-id lease) workspace-id)
+                    (equal (org-note-operation-lease-document-id lease) document-id))
            (puthash
             (org-note-operation-lease-item-id lease)
             `((lease_id . ,(org-note-operation-lease-lease-id lease))

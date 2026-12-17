@@ -185,6 +185,23 @@
          (error "Callback failed"))))
     (should (= failing-calls 1))))
 
+(ert-deftest org-note-client-async-keeps-http-errors-from-url-retrieve ()
+  (dolist (status '(409 429 503))
+    (let (failure)
+      (cl-letf (((symbol-function 'url-retrieve)
+                 (lambda (_url callback &rest _)
+                   (with-current-buffer
+                       (org-note-client-test--response-buffer
+                        status "{\"error\":{\"code\":\"rejected\",\"message\":\"test-fence\"}}")
+                     (funcall callback (list :error (list 'error 'http status)))))))
+        (org-note-client-request-async
+         "POST" "/notes" nil '((fencing_token . "test-fence"))
+         (lambda (_result err) (setq failure err))))
+      (should (eq (car failure) 'org-note-http-error))
+      (should (equal (plist-get (cadr failure) :status) status))
+      (should (equal (plist-get (cadr failure) :code) "rejected"))
+      (should-not (string-match-p "test-fence" (prin1-to-string failure))))))
+
 (ert-deftest org-note-client-error-does-not-expose-secrets ()
   (org-note-client-test--with-sync-response
       (500 "{\"error\":{\"code\":\"conflict\",\"message\":\"Rejected supersecret\",\"details\":{\"fencing_token\":\"supersecret\",\"nested\":{\"echo\":\"supersecret\",\"safe\":\"retained\"}},\"retryable\":false}}")

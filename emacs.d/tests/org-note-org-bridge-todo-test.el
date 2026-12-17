@@ -7,6 +7,7 @@
 
 (require 'cl-lib)
 (require 'ert)
+(require 'ert-x)
 (require 'org)
 
 (declare-function org-note-document-mode "org-note" ())
@@ -402,6 +403,25 @@ Optional STATE and REVISION override the fixture defaults."
        :type 'user-error)
       (should (= dispatched 0)))))
 
+(ert-deftest gsmlg-org-note-transition-respects-document-recovery-block ()
+  "A pending document PUT must prevent item transitions in that document."
+  (require 'gsmlg-org-note-org)
+  (require 'org-note-operation)
+  (let ((gsmlg-org-note-org--noncapture-recovery-required
+         '(((endpoint . "https://agent-note.gsmlg.net") (workspace_id . "ws-1")
+            (document_id . "doc-1") (operation_id . "pending"))))
+        (gsmlg-org-note-org--transition-ambiguities (make-hash-table :test #'equal))
+        (gsmlg-org-note-org--frozen-transitions (make-hash-table :test #'equal)))
+    (cl-letf (((symbol-function 'org-note-operation-get-item-context)
+               (lambda (&rest _) (gsmlg-org-note-todo-test--context "TODO" 3)))
+              ((symbol-function 'org-note-operation--dispatch-frozen)
+               (lambda (_) (ert-fail "Blocked transition dispatched"))))
+      (should-error
+       (gsmlg-org-note-org--attempt-identified-transition
+        "DONE" '(:workspace-id "ws-1" :item-id "item-1"))
+       :type 'user-error)
+      (should (zerop (hash-table-count gsmlg-org-note-org--frozen-transitions))))))
+
 (ert-deftest gsmlg-org-note-transition-success-commits-before-refresh ()
   (require 'gsmlg-org-note-org)
   (require 'org-note-operation)
@@ -429,8 +449,9 @@ Optional STATE and REVISION override the fixture defaults."
                  (push 'refresh order)
                  (error "Refresh failed"))))
       (let ((result
-             (gsmlg-org-note-org--attempt-identified-transition
-              "DONE" '(:workspace-id "ws-1" :item-id "item-1"))))
+             (ert-with-temp-directory gsmlg-state-directory
+               (gsmlg-org-note-org--attempt-identified-transition
+                "DONE" '(:workspace-id "ws-1" :item-id "item-1")))))
         (should (plist-get result :committed-p))
         (should (equal (reverse order)
                        '(dispatch validate refresh)))
@@ -525,9 +546,10 @@ Optional STATE and REVISION override the fixture defaults."
                (lambda (&rest _)
                  (cl-incf refreshed)
                  nil)))
-      (should-error
-       (gsmlg-org-note-org--attempt-identified-transition
-        "DONE" '(:workspace-id "ws-1" :item-id "item-1")))
+      (ert-with-temp-directory gsmlg-state-directory
+        (should-error
+         (gsmlg-org-note-org--attempt-identified-transition
+          "DONE" '(:workspace-id "ws-1" :item-id "item-1"))))
       (should (= refreshed 0))
       (should (gethash (cons "ws-1" "item-1")
                        gsmlg-org-note-org--transition-ambiguities))
@@ -547,6 +569,7 @@ Optional STATE and REVISION override the fixture defaults."
            "ws-1" "item-1" "doc-1" "op-1" "DONE" 3))
          (dispatches nil)
          (preflight-calls 0)
+         cleared
          (operation-id-calls 0))
     (clrhash gsmlg-org-note-org--transition-ambiguities)
     (puthash key
@@ -559,6 +582,8 @@ Optional STATE and REVISION override the fixture defaults."
                (lambda (envelope)
                  (push envelope dispatches)
                  response))
+              ((symbol-function 'gsmlg-org-note-org--noncapture-marker-delete)
+               (lambda (op) (setq cleared op)))
               ((symbol-function 'gsmlg-org-note-org--preflight-identified-item)
                (lambda (&rest _)
                  (cl-incf preflight-calls)))
@@ -572,6 +597,7 @@ Optional STATE and REVISION override the fixture defaults."
              (gsmlg-org-note-org-retry-ambiguous-transition
               "ws-1" "item-1")))
         (should (plist-get result :committed-p))
+        (should (equal cleared "op-1"))
         (should (equal dispatches (list frozen)))
         (should (eq (car dispatches) frozen))
         (should (= preflight-calls 0))
@@ -607,8 +633,9 @@ Optional STATE and REVISION override the fixture defaults."
                (lambda (&rest _)
                  (signal 'quit nil))))
       (let ((result
-             (gsmlg-org-note-org--attempt-identified-transition
-              "DONE" '(:workspace-id "ws-1" :item-id "item-1"))))
+             (ert-with-temp-directory gsmlg-state-directory
+               (gsmlg-org-note-org--attempt-identified-transition
+                "DONE" '(:workspace-id "ws-1" :item-id "item-1")))))
         (should (plist-get result :committed-p))
         (should (string-match-p "view stale" (plist-get result :message)))
         (should-not (gethash key gsmlg-org-note-org--transition-ambiguities))
@@ -835,6 +862,40 @@ Optional STATE and REVISION override the fixture defaults."
         (should-not (buffer-modified-p))
         (should (= org-note-document-revision 3))))))
 
+(ert-deftest gsmlg-org-note-idless-todo-keeps-narrowed-document-intact ()
+  "A subtree TODO sends the full document and preserves its narrow view."
+  (require 'gsmlg-org-note-org)
+  (require 'org-note)
+  (let ((gsmlg-org-note-org-enable t)
+        (gsmlg-org-note-org--activated t)
+        (gsmlg-state-directory (make-temp-file "org-note-todo-" t))
+        (org-log-done nil)
+        (expected "* Before\n* DONE Task\n* After\n")
+        sent)
+    (unwind-protect
+        (with-temp-buffer
+          (org-note-document-mode)
+          (setq-local org-note-document-workspace-id "w"
+                      org-note-document-id "doc"
+                      org-note-document-path "one.org"
+                      org-note-document-revision 1)
+          (insert "* Before\n* TODO Task\n* After\n")
+          (set-buffer-modified-p nil)
+          (goto-char (point-min))
+          (forward-line 1)
+          (org-narrow-to-subtree)
+          (cl-letf (((symbol-function 'org-note-client-request-raw)
+                     (lambda (&rest args)
+                       (setq sent (gethash "source" (json-parse-string
+                                                    (plist-get args :body))))
+                       '((document_revisions . ((doc . 2)))))))
+            (gsmlg-org-note-org--attempt-idless-document-todo 'done))
+          (should (equal sent expected))
+          (should (equal (org-note-document--source) expected))
+          (should (equal (string-trim-right (buffer-string)) "* DONE Task"))
+          (should-not (buffer-modified-p)))
+      (delete-directory gsmlg-state-directory t))))
+
 (ert-deftest gsmlg-org-note-idless-todo-refuses-modified-buffer ()
   (require 'gsmlg-org-note-org)
   (require 'org-note-document)
@@ -905,9 +966,12 @@ Optional STATE and REVISION override the fixture defaults."
                    (cl-incf dispatched)
                    ;; Dispatch returned, but revision validation fails.
                    '((document_revisions . ((doc-1 . "bad")))))))
-        (should-error
-         (gsmlg-org-note-org--attempt-idless-document-todo 'done)
-         :type 'user-error)
+        (ert-with-temp-directory gsmlg-state-directory
+          (should-error
+           (gsmlg-org-note-org--attempt-idless-document-todo 'done)
+           :type 'user-error)
+          (should (file-exists-p
+                   (gsmlg-org-note-org--noncapture-marker-file "op-idless-1"))))
         (should (= dispatched 1))
         ;; Do not restore prior revision/base as if the mutation never happened.
         (should (= org-note-document-revision 2))
@@ -931,6 +995,7 @@ Optional STATE and REVISION override the fixture defaults."
   (let ((frozen (list :method "PUT"
                       :body (encode-coding-string "frozen-put" 'binary)))
         (dispatches nil)
+        cleared
         (operation-id-calls 0))
     (clrhash gsmlg-org-note-org--document-ambiguities)
     (with-temp-buffer
@@ -953,11 +1018,14 @@ Optional STATE and REVISION override the fixture defaults."
                  (lambda (envelope)
                    (push envelope dispatches)
                    '((document_revisions . ((doc-1 . 3))))))
+                ((symbol-function 'gsmlg-org-note-org--noncapture-marker-delete)
+                 (lambda (op) (setq cleared op)))
                 ((symbol-function 'org-note-client-new-operation-id)
                  (lambda ()
                    (cl-incf operation-id-calls)
                    "fresh-op")))
         (gsmlg-org-note-org-retry-ambiguous-document-todo "doc-1")
+        (should (equal cleared "op-put"))
         (should (equal dispatches (list frozen)))
         (should (eq (car dispatches) frozen))
         (should (= operation-id-calls 0))
